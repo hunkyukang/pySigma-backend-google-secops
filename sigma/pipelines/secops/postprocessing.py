@@ -403,8 +403,9 @@ class YaraLPostprocessingTransformation(QueryPostprocessingTransformation):
     def _id_value(rule: SigmaRule) -> str:
         """Return the rule's id as text, "" for None, or raise if it is neither a UUID nor text.
 
-        pySigma stores a UUID. With collect_errors=True it keeps an id that isn't a UUID as the text it was given
-        (the empty string included).
+        pySigma stores a UUID, and since 2.4.1 it sets an id that isn't a UUID to None when it parses a rule
+        (`from_dict_common_params` in sigma/rule/base.py). Text reaches this method only from a rule built with
+        the constructor or an id assigned after parsing (the empty string included).
         """
         value: object = rule.id
         if value is None:

@@ -880,8 +880,9 @@ NEGATED_BY_SHAPE: dict[type, str] = {
     SigmaCIDRExpression: "cidr",
     SigmaExpansion: "windash",
 }
-# These types have no negated or positive form in the backend. The first two messages come from pySigma 2.2.0's
-# own writers (see _unsupported). The backend rejects timestamp parts before writing a number (#64).
+# Since pySigma 2.4.1, its writers raise SigmaFeatureNotSupportedByBackendError for booleans and field references.
+# The backend rejects timestamp parts before writing a number (#64). None of these go through _unsupported.
+# Check each writer's full message and the error type sigma-cli needs to skip the rule with -s.
 REJECTED: dict[type, tuple[str, str]] = {
     # Initiated maps to network.direction, an enum field, which rejects a boolean with its own message
     # (tests/test_enum_fields.py), so a string field is used here.

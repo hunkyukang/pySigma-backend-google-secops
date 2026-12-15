@@ -31,10 +31,14 @@ kept as a record. Don't open new PRs on AttackIQ's repository unless AttackIQ be
 
 ## Supported Python and pySigma versions
 
-- Python 3.11–3.14. Python 3.15 is blocked until `google-re2`, which pySigma requires, ships 3.15 wheels
-  ([#8](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/8)).
-- pySigma `>=2.2.0,<3.0.0`. 2.2.0 is what sigma-cli 4.1.0 requires. pySigma 2.0.0 and 2.0.1 depend on `diskcache`,
-  which has an unfixed advisory.
+- Python 3.11–3.15 ([#8](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/8)). Python 3.15 needs
+  `google-re2` 1.1.20261208 or newer, the first release of that pySigma dependency with 3.15 wheels; `poetry.lock`
+  pins it.
+- pySigma `>=2.4.1,<3.0.0`
+  ([#151](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/151)). 2.4.1 is the first pySigma release
+  that declares Python 3.15 (its classifiers), and the first in which `SigmaFeatureNotSupportedByBackendError` is also
+  a `NotImplementedError` and pySigma raises, locates and collects it itself. sigma-cli 4.2.0 requires
+  `pysigma>=2.4.0`, so the floor is stricter than sigma-cli's.
 
 ## Commands
 
@@ -74,10 +78,12 @@ npx -y markdownlint-cli@0.45.0 --disable MD013 -- *.md docs
 
 - `sigma/backends/secops/secops.py`: `SecOpsBackend`, a pySigma `TextQueryBackend`.
   - It builds the query text: quoting, escaping, regular expressions and negation.
-  - Unsupported features: `convert_rule` and `convert_correlation_rule` call pySigma's and turn a
-    `NotImplementedError` into a `SigmaFeatureNotSupportedByBackendError` through `_unsupported`, which drops the one
-    "(while ... rule ...)" suffix pySigma added and, under `collect_errors`, collects the error and returns no queries.
-    Nothing else is caught (see "Errors" under "Python coding standards").
+  - Unsupported features: `convert_rule` calls pySigma's and lets any `SigmaError` pass through unchanged, because
+    pySigma has already filled in the rule's file and, under `collect_errors`, collected it (so a file is named once).
+    It turns a plain `NotImplementedError` into a `SigmaFeatureNotSupportedByBackendError` through `_unsupported`,
+    which drops the one "(while ... rule ...)" suffix pySigma added and, under `collect_errors`, collects the error and
+    returns no queries. There is no `convert_correlation_rule` override: pySigma's own raises, locates and collects the
+    error for a correlation rule. Nothing else is caught (see "Errors" under "Python coding standards").
   - Condition writers: one recursive writer, `_written`, writes the whole condition tree, with `_and_written`,
     `_or_written`, `_field_written` and `_negation_of`. Each returns a `_Written`: the text, the operator at its
     top level, which tells the caller where to add parentheses, and `bare_or`, whether the text has an OR outside
@@ -556,16 +562,16 @@ third. Read the detail page, not only an overview, because overviews leave out e
 
 These apply to all Python code in the repository, including tests and `utils/`.
 
-- **Supported versions:** support every currently supported Python version. Today that is 3.11–3.14; 3.15 is
-  blocked upstream ([#8](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/8)).
+- **Supported versions:** support every currently supported Python version. Today that is 3.11–3.15.
 - **Ruff** for formatting and linting, at the version pinned in the dev dependencies. Run CI's literal commands from
   the repository root, `ruff check .` and `ruff format --check .`: ruff also formats Python code blocks in Markdown
   files, so checking only `sigma/` misses them.
 - **Pyright** for type checking, at the latest version (pinned in the dev dependencies and updated with each new
-  release), over the package, the tests and `utils/` alike. The code has 51 known errors, which a planned
+  release), over the package, the tests and `utils/` alike. The code has 48 known errors, which a planned
   typing change will fix before CI enforces pyright. New code adds no new errors. A targeted
   `# pyright: ignore[<rule>]` is acceptable only for a mistake in a third-party annotation, or where the backend
-  deliberately widens a pySigma type (as `_unsupported` does for `errors`), with the reason on the same line.
+  deliberately differs from a pySigma annotation (as `convert_condition` does, for the `None` pySigma returns for a
+  removed condition), with the reason on the same line.
 - **Modern type annotations** throughout: `X | None`, built-in generics (`list[str]`, `dict[str, int]`). Use a
   `TypedDict` or a dataclass for structured results, not a plain `dict[str, object]`.
 - **pytest** for tests. The package builds with Poetry (`poetry-core`), which this project already uses.
@@ -580,14 +586,18 @@ These apply to all Python code in the repository, including tests and `utils/`.
   and anything else reaches the user as a traceback. Raising an error is better than writing a query that means
   something different from the rule.
   - **Unsupported Sigma features:** backend code may raise `NotImplementedError` for a feature it cannot express, and
-    pySigma's base classes raise it too. Users never see that type from `convert()`: `SecOpsBackend.convert_rule` and
-    `convert_correlation_rule` turn it into a `SigmaFeatureNotSupportedByBackendError` with the same message, because
-    pySigma's `collect_errors` (and so sigma-cli's `-s`) collects only `SigmaError`, and an uncollected exception
-    isn't skipped and ends the run
-    ([#136](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/136)). Only `NotImplementedError` is
-    translated; any other exception is still a bug and propagates. New code should raise
-    `SigmaFeatureNotSupportedByBackendError` (or another pySigma error) directly; the overrides exist to catch
-    `NotImplementedError` from pySigma's base classes and from older code.
+    pySigma's base classes raise it too. Users never see a plain `NotImplementedError` from `convert()`:
+    `SecOpsBackend.convert_rule` turns it into a `SigmaFeatureNotSupportedByBackendError` with the same message,
+    because pySigma's `collect_errors` (and so sigma-cli's `-s`) collects only `SigmaError`, and an uncollected
+    exception isn't skipped and ends the run
+    ([#136](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/136)). pySigma's own base classes
+    raise `SigmaFeatureNotSupportedByBackendError` themselves, and `convert_rule` and pySigma's
+    `convert_correlation_rule` fill in the rule's file and collect it, so `convert_rule` passes any `SigmaError` through
+    unchanged and the file is named once
+    ([#151](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/151)). Only a plain
+    `NotImplementedError` is translated; any other exception is still a bug and propagates. New code should raise
+    `SigmaFeatureNotSupportedByBackendError` (or another pySigma error) directly; the translation exists for the plain
+    `NotImplementedError` raises in this backend's older code.
 - **Don't catch `Exception` broadly.** Catch only the exception types there is a recovery path for. Where a broad
   catch is deliberate, mark it with `# noqa: BLE001` and a reason (see `utils/compare_conversions.py`). Ruff doesn't
   enforce `BLE` rules today, so the marker documents intent.
@@ -625,7 +635,7 @@ These rules come from bugs that reviews found in this package.
   `_regex_literal`, the only code that writes the `/` delimiters, makes its own checks (listed under "Escaping" in
   the security profile) rather than trusting every caller; add a check there when a new way to break the delimiters
   is found. `quoted_string` does the same for double quotes: it rejects line breaks itself, so a value pySigma
-  didn't clean, such as an `id` from a rule parsed with `collect_errors=True`, can't start a new line.
+  didn't clean, such as a `level` from a rule parsed with `collect_errors=True`, can't start a new line.
 - **Reject by what the backend can write, not by a list of what it can't.** When a method takes any Sigma value
   type, check for the types it writes and reject everything else, so a type nobody listed (or one a later pySigma
   adds) gets a clean error rather than a `TypeError` that sigma-cli shows as a traceback.
@@ -823,8 +833,9 @@ These rules come from bugs that reviews found in this package.
     - `_field_written`, before any value writer runs, because pySigma's `convert_condition_field_eq_val_cidr` writes
       the field name without calling `escape_and_quote_field`;
     - `convert_condition_as_in_expression` and `convert_condition_as_in_not_expression`, which check the name before
-      building a list of values. These checks exist so that an error for a bad name in a list says which rule file
-      it came from; the `escape_and_quote_field` override has no way to know that.
+      building a list of values, so a bad name is rejected before any value is written. They pass the location the
+      condition carries; the `escape_and_quote_field` override has none, and for an error with no location pySigma
+      fills in the rule's file when it handles the error.
   - **Outside the query:** the names in `rule.fields` aren't checked by either of those (the pipeline checks only
     detection fields). They reach the `meta:` `fields` line through `quoted_string`, and the YARA-L `outcome:`
     section only for a field in `udm_field_schema.json` (outcome field kinds: written for string, number and enum

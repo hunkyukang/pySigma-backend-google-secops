@@ -105,10 +105,12 @@ def test_hostile_cases_written_forms():
 
 # Each meta field: how to set it in the rule, whether the rule must be parsed with
 # collect_errors=True (pySigma rejects these values otherwise), and the meta lines it
-# gives, with {v} standing for the written value.
+# gives, with {v} standing for the written value. pySigma 2.4.1 and later turn an id that isn't a
+# UUID into None while parsing (`from_dict_common_params` in sigma/rule/base.py), so an id is
+# assigned to the parsed rule instead (see ASSIGNED_AFTER_PARSING).
 FIELDS = [
     pytest.param(lambda v: {"title": v}, False, ['    rule_name = "{v}"'], id="title"),
-    pytest.param(lambda v: {"id": v}, True, ['    rule_name = "Hostile meta"', '    id = "{v}"'], id="id"),
+    pytest.param(lambda v: {"id": v}, False, ['    rule_name = "Hostile meta"', '    id = "{v}"'], id="id"),
     pytest.param(
         lambda v: {"description": v},
         False,
@@ -138,6 +140,9 @@ FIELDS = [
 ]
 
 
+ASSIGNED_AFTER_PARSING = ("id",)
+
+
 @pytest.mark.parametrize(("fields", "collect_errors", "meta_lines"), FIELDS)
 @pytest.mark.parametrize(("raw", "written", "name_as_title"), HOSTILE)
 def test_hostile_meta_value_is_escaped(fields, collect_errors, meta_lines, raw, written, name_as_title):
@@ -145,7 +150,12 @@ def test_hostile_meta_value_is_escaped(fields, collect_errors, meta_lines, raw, 
     its string early or add lines of its own. Nothing else in the text is changed."""
     set_fields = fields(raw)
     name = name_as_title if "title" in set_fields else "hostile_meta"
-    output = _convert(_parse(collect_errors=collect_errors, **set_fields))
+    # The parser would drop this text, so it is assigned to the parsed rule, as the date test does.
+    assigned = {key: set_fields.pop(key) for key in ASSIGNED_AFTER_PARSING if key in set_fields}
+    collection = _parse(collect_errors=collect_errors, **set_fields)
+    for key, value in assigned.items():
+        setattr(collection.rules[0], key, value)
+    output = _convert(collection)
     # The level is written capitalized ({V}); every other value is written as it is ({v}).
     written_level = raw.capitalize().replace("\\", "\\\\").replace('"', '\\"')
     lines = [line.replace("{v}", written).replace("{V}", written_level) for line in meta_lines]
@@ -155,6 +165,7 @@ def test_hostile_meta_value_is_escaped(fields, collect_errors, meta_lines, raw, 
 # pySigma turns a date it can't parse into None, so text can only reach the date field when a
 # caller assigns it to a parsed rule. setattr keeps the type checker from rejecting the string.
 DATE = "date"
+ID = "id"  # a variable name keeps the type checker from rejecting a string assigned to a UUID field
 
 
 @pytest.mark.parametrize(("raw", "written", "name_as_title"), HOSTILE)
@@ -249,7 +260,6 @@ def test_hostile_text_in_every_meta_field_round_trips():
     collection = _parse(
         collect_errors=True,
         title=COMBINED,
-        id=COMBINED,
         description=COMBINED,
         author=COMBINED,
         references=[COMBINED, "b"],
@@ -257,6 +267,8 @@ def test_hostile_text_in_every_meta_field_round_trips():
         level=COMBINED,
         falsepositives=[COMBINED, "c"],
     )
+    # pySigma 2.4.1 and later drop an id that isn't a UUID while parsing, so it is assigned afterwards.
+    setattr(collection.rules[0], ID, COMBINED)
     setattr(collection.rules[0], DATE, COMBINED)
     output = _convert(collection)
     m = _OUTPUT.fullmatch(output)
@@ -283,14 +295,14 @@ LINE_BREAK_ERROR = (
 )
 
 
-@pytest.mark.parametrize(("field", "key", "shown"), [("id", "id", 'abc\\" x\ny'), ("level", "severity", 'Abc\\" x\ny')])
-def test_id_and_level_with_line_break_are_rejected(field, key, shown, tmp_path):
-    """#44: pySigma doesn't check id or level when a rule is parsed with collect_errors=True,
-    so these can carry a quote and a line break. This is the reproduction from the issue."""
+def test_level_with_line_break_is_rejected(tmp_path):
+    """#44: pySigma doesn't check level when a rule is parsed with collect_errors=True, so it can
+    carry a quote and a line break. This is the reproduction from the issue. The id guard is covered by
+    test_line_break_set_after_parsing_is_rejected[id-*], because pySigma 2.4.1 and later drop a bad id."""
     source = SigmaRuleLocation(tmp_path / "rule.yml")
     collection = SigmaCollection.from_yaml(
         "title: t\n"
-        f'{field}: "abc\\" x\\ny"\n'
+        'level: "abc\\" x\\ny"\n'
         "logsource: {category: process_creation, product: windows}\n"
         "detection: {sel: {Image: x.exe}, condition: sel}\n",
         collect_errors=True,
@@ -298,8 +310,27 @@ def test_id_and_level_with_line_break_are_rejected(field, key, shown, tmp_path):
     )
     with pytest.raises(SigmaFeatureNotSupportedByBackendError) as excinfo:
         _convert(collection)
-    assert excinfo.value.args == (LINE_BREAK_ERROR.format(key=key, value=shown, code_point="000A"),)
+    assert excinfo.value.args == (LINE_BREAK_ERROR.format(key="severity", value='Abc\\" x\ny', code_point="000A"),)
     assert excinfo.value.source == source
+
+
+def test_id_that_is_not_a_uuid_is_dropped_by_pysigma_and_left_out(tmp_path):
+    """pySigma 2.4.1 and later (`from_dict_common_params` in sigma/rule/base.py) record a
+    SigmaIdentifierError and set the id to None, so a text id with a quote and a line break never
+    reaches the writer and the rule converts with no id line."""
+    source = SigmaRuleLocation(tmp_path / "rule.yml")
+    collection = SigmaCollection.from_yaml(
+        "title: Hostile meta\n"
+        'id: "abc\\" x\\ny"\n'
+        "logsource: {category: process_creation, product: windows}\n"
+        "detection: {sel: {Image: x.exe}, condition: sel}\n",
+        collect_errors=True,
+        source=source,
+    )
+    rule = collection.rules[0]
+    assert rule.id is None
+    assert [type(error).__name__ for error in rule.errors] == ["SigmaIdentifierError"]
+    assert _convert(collection) == _expected("hostile_meta", ['    rule_name = "Hostile meta"'])
 
 
 # Each character Python's str.splitlines() splits on, and its code point.

@@ -4,7 +4,7 @@
 ![Status](https://img.shields.io/badge/Status-pre--release-orange)
 ![PyPI version](https://badge.fury.io/py/pysigma-backend-google-secops.svg)
 ![Python versions](https://img.shields.io/pypi/pyversions/pysigma-backend-google-secops.svg)
-![pySigma version](https://img.shields.io/badge/pySigma-2.2%2B-blue)
+![pySigma version](https://img.shields.io/badge/pySigma-2.4.1%2B-blue)
 ![License](https://img.shields.io/github/license/seanthegeek/pySigma-backend-google-secops.svg)
 
 ## Overview
@@ -34,7 +34,7 @@ It was originally developed by Stephen Lincoln at AttackIQ. See the
 ## Quick Start
 
 1. Install sigma-cli and the package in a new virtual environment. The package needs Python 3.11 to 3.15 and
-   pySigma 2.2 or newer, so first check that `python3 --version` (on Windows, `py --version`) shows 3.11 to 3.15. If
+   pySigma 2.4.1 or newer, so first check that `python3 --version` (on Windows, `py --version`) shows 3.11 to 3.15. If
    it doesn't, use a supported interpreter in the first command below, for example `python3.12` (on Windows,
    `py -3.12`).
 

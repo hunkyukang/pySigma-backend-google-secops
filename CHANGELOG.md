@@ -16,9 +16,10 @@ by AttackIQ as `pysigma-backend-secops`.
   install the same files, so uninstall `pysigma-backend-secops` before installing this one.
 - Requires Python 3.11 to 3.15 ([#8](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/8)).
   Python 3.10 is no longer supported.
-- Requires pySigma 2.2 or newer (below 3.0). pySigma 1.x is no longer supported. Version 1.0.0 capped pySigma below
-  2.0, so pip installed the much older 0.1.4 alongside current sigma-cli, which failed with
-  `ImportError: cannot import name 'DetectionItemTransformation'`
+- Requires pySigma 2.4.1 or newer (below 3.0), the first pySigma release that declares Python 3.15
+  ([#151](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/151)). pySigma 1.x is no longer
+  supported. Version 1.0.0 capped pySigma below 2.0, so pip installed the much older 0.1.4 alongside current
+  sigma-cli, which failed with `ImportError: cannot import name 'DetectionItemTransformation'`
   ([AttackIQ#8](https://github.com/AttackIQ/pySigma-backend-secops/issues/8)).
 - pySigma 2.x checks rule regular expressions with Google's RE2 engine by default, which rejects some Python regex
   features such as lookarounds and backreferences. Rules using them converted with 1.0.0 (on pySigma 1.x) and now
@@ -125,8 +126,9 @@ by AttackIQ as `pysigma-backend-secops`.
   one with `|windash`, `|lt`, `|fieldref` or `null`, raises `SigmaFeatureNotSupportedByBackendError` with one message,
   negated or not. Every feature the backend can't express (keywords, field references, a negated query expression,
   a negated `EventType`, correlation rules and the like) is reported as a `SigmaFeatureNotSupportedByBackendError`
-  with the rule's file in the message, so sigma-cli's `-s` option skips the rule and converts the rest
-  ([#136](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/136)).
+  with the rule's file named once in the message, so sigma-cli's `-s` option skips the rule and converts the rest
+  ([#136](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/136),
+  [#151](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/151)).
   A condition that a pipeline removes (for example with pySigma's `DropDetectionItemTransformation`) is left out of
   the query whether or not it is negated, as pySigma's base backend does, and so is an `and` or `or` whose
   conditions were all removed. Negated value lists keep the text they had (one `!=` regular expression per value,
@@ -380,12 +382,13 @@ by AttackIQ as `pysigma-backend-secops`.
   author, reference, tag or false positive ended the string early, and the rest of the text became part of the
   rule. For example, `description: Detects "svchost" renamed` gave `description = "Detects "svchost" renamed"`.
   Every `meta:` value is now written by one helper, which puts a backslash before each `\` and `"`
-  (`"Detects \"svchost\" renamed"`, and `C:\Users` becomes `C:\\Users`). This also covers `id` and `level`,
-  which pySigma doesn't check when a rule is parsed with `collect_errors=True`. A value containing a line break (any
-  character in the list above) now raises `SigmaFeatureNotSupportedByBackendError`, whose message names the meta
-  key (`Meta value for 'id' ...`). pySigma removes line breaks from
-  the other fields when it reads a rule file, but not from `id` or `level` (an `id` of `abc" x` followed by a line
-  break started a new line of the rule) or from a field set on a rule object after parsing.
+  (`"Detects \"svchost\" renamed"`, and `C:\Users` becomes `C:\\Users`). This also covers `level`, which pySigma
+  doesn't check when a rule is parsed with `collect_errors=True`, and an `id` set on a rule object. A value containing
+  a line break (any character in the list above) now raises `SigmaFeatureNotSupportedByBackendError`, whose message
+  names the meta key (`Meta value for 'severity' ...`). pySigma removes line breaks from
+  the other fields when it reads a rule file, but not from `level` or from a field set on a rule object after parsing
+  (an `id` of `abc" x` followed by a line break would start a new line of the rule); a parsed rule's invalid `id` is
+  dropped by pySigma 2.4.1 and later.
   The `meta:` block of 594 of the 1,889 YARA-L rules converted from SigmaHQ's rules changes, mostly in
   `description`. Google documents these escapes for quoted strings in searches and YARA-L expressions, but not for
   the `meta:` section, but a SecOps tenant accepts `\"` and `\\` in `meta:` strings, reading them back as `"` and

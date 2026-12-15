@@ -955,8 +955,8 @@ def test_backend_rejects_unsafe_field_name_in_negated_in_list(output_format):
 def test_field_name_error_names_the_rule_file(tmp_path, detection, condition, output_format):
     """The error for a rule loaded from a file ends with the file's path, for the condition shapes
     parametrized above: in-list conditions carry the location because their overrides check the name
-    themselves. A field reference (`|fieldref`) with an unsafe referenced name gets no location, because
-    only `escape_and_quote_field` checks it and that override has no location."""
+    themselves. A field reference (`|fieldref`) with an unsafe referenced name is covered by
+    test_fieldref_name_error_names_the_rule_file_once."""
     rule_file = tmp_path / "rule.yml"
     rule_file.write_text(
         "title: Test\nstatus: test\nlogsource:\n  category: process_creation\n  product: windows\n"
@@ -967,6 +967,35 @@ def test_field_name_error_names_the_rule_file(tmp_path, detection, condition, ou
     with pytest.raises(SigmaFeatureNotSupportedByBackendError) as excinfo:
         backend.convert(SigmaCollection.load_ruleset([str(rule_file)]), output_format)
     assert str(excinfo.value) == f"Field name {prefix + 'a b'!r}{GUARD_MESSAGE_SUFFIX} in {rule_file}"
+
+
+@pytest.mark.parametrize("collect_errors", [False, True], ids=["raising", "collecting"])
+@pytest.mark.parametrize("output_format", ["default", "yara_l"])
+def test_fieldref_name_error_names_the_rule_file_once(tmp_path, output_format, collect_errors):
+    """A `|fieldref` to an unsafe field name raises from `escape_and_quote_field`, which has no location, so
+    pySigma's convert_rule fills in the file. The backend's convert_rule must let that error through unchanged;
+    translating it again as a NotImplementedError would name the file twice (pySigma 2.4.1 and later)."""
+    rule_file = tmp_path / "rule.yml"
+    rule_file.write_text(
+        "title: Test\nstatus: test\nlogsource:\n  category: process_creation\n  product: windows\n"
+        "detection:\n  sel:\n    Image|fieldref: 'a b'\n  condition: sel\n"
+    )
+    prefix = "$event1." if output_format == "yara_l" else ""
+    expected = f"Field name {prefix + 'a b'!r}{GUARD_MESSAGE_SUFFIX} in {rule_file}"
+    backend = SecOpsBackend(ProcessingPipeline())
+    backend.collect_errors = collect_errors
+    collection = SigmaCollection.load_ruleset([str(rule_file)])
+    if collect_errors:
+        assert backend.convert(collection, output_format) == []
+        assert [(type(error), str(error)) for _, error in backend.errors] == [
+            (SigmaFeatureNotSupportedByBackendError, expected)
+        ]
+    else:
+        with pytest.raises(SigmaFeatureNotSupportedByBackendError) as excinfo:
+            backend.convert(collection, output_format)
+        assert str(excinfo.value) == expected
+        assert excinfo.value.__cause__ is None
+        assert backend.errors == []
 
 
 @pytest.mark.parametrize(

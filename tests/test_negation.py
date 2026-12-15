@@ -882,10 +882,11 @@ NEGATED_BY_SHAPE: dict[type, str] = {
 }
 # A timestamp part is a SigmaNumber, so it is written as a number (the known bug #64).
 TIMESTAMP_PART = SigmaTimestampPart
-# These two have no negated or positive form in the backend: both raise NotImplementedError from pySigma's own
-# writer, and the backend reports it as a SigmaFeatureNotSupportedByBackendError (see _unsupported). Each is the shape
-# and that writer's whole message. The message is pySigma 2.2.0's text, which a later pySigma 2.x may reword. It
-# shows that the error came from that value's writer; the error type is what sigma-cli needs to skip the rule with -s.
+# These two have no negated or positive form in the backend: since pySigma 2.4.1 pySigma's own writer raises
+# SigmaFeatureNotSupportedByBackendError for both, so the backend's _unsupported isn't involved. Each is the shape and
+# that writer's whole message. The message is pySigma's text (the tests pass on pySigma 2.2.0 through 2.5.0, so it
+# hasn't changed so far), which a later pySigma 2.x may reword. It shows that the error came from that value's
+# writer; the error type is what sigma-cli needs to skip the rule with -s.
 REJECTED: dict[type, tuple[str, str]] = {
     # Initiated maps to network.direction, an enum field, which rejects a boolean with its own message
     # (tests/test_enum_fields.py), so a string field is used here.

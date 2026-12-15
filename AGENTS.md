@@ -31,8 +31,9 @@ kept as a record. Don't open new PRs on AttackIQ's repository unless AttackIQ be
 
 ## Supported Python and pySigma versions
 
-- Python 3.11–3.14. Python 3.15 is blocked until `google-re2`, which pySigma requires, ships 3.15 wheels
-  ([#8](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/8)).
+- Python 3.11–3.15 ([#8](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/8)). Python 3.15 needs
+  `google-re2` 1.1.20261208 or newer, the first release of that pySigma dependency with 3.15 wheels; `poetry.lock`
+  pins it.
 - pySigma `>=2.2.0,<3.0.0`. 2.2.0 is what sigma-cli 4.1.0 requires. pySigma 2.0.0 and 2.0.1 depend on `diskcache`,
   which has an unfixed advisory.
 
@@ -556,8 +557,7 @@ third. Read the detail page, not only an overview, because overviews leave out e
 
 These apply to all Python code in the repository, including tests and `utils/`.
 
-- **Supported versions:** support every currently supported Python version. Today that is 3.11–3.14; 3.15 is
-  blocked upstream ([#8](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/8)).
+- **Supported versions:** support every currently supported Python version. Today that is 3.11–3.15.
 - **Ruff** for formatting and linting, at the version pinned in the dev dependencies. Run CI's literal commands from
   the repository root, `ruff check .` and `ruff format --check .`: ruff also formats Python code blocks in Markdown
   files, so checking only `sigma/` misses them.

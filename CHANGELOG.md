@@ -14,9 +14,8 @@ by AttackIQ as `pysigma-backend-secops`.
 - The package is published as `pysigma-backend-google-secops`. The Python modules (`sigma.backends.secops`,
   `sigma.pipelines.secops`) and the sigma-cli names (`-t secops`, `-p secops_udm`) are unchanged. Both packages
   install the same files, so uninstall `pysigma-backend-secops` before installing this one.
-- Requires Python 3.11 to 3.14. Python 3.10 is no longer supported. Python 3.15 isn't supported yet, because
-  pySigma's `google-re2` dependency has no build for it
-  ([#8](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/8)).
+- Requires Python 3.11 to 3.15 ([#8](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/8)).
+  Python 3.10 is no longer supported.
 - Requires pySigma 2.2 or newer (below 3.0). pySigma 1.x is no longer supported. Version 1.0.0 capped pySigma below
   2.0, so pip installed the much older 0.1.4 alongside current sigma-cli, which failed with
   `ImportError: cannot import name 'DetectionItemTransformation'`

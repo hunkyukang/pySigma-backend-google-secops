@@ -33,8 +33,8 @@ It was originally developed by Stephen Lincoln at AttackIQ. See the
 
 ## Quick Start
 
-1. Install sigma-cli and the package in a new virtual environment. The package needs Python 3.11 to 3.14 and
-   pySigma 2.2 or newer, so first check that `python3 --version` (on Windows, `py --version`) shows 3.11 to 3.14. If
+1. Install sigma-cli and the package in a new virtual environment. The package needs Python 3.11 to 3.15 and
+   pySigma 2.2 or newer, so first check that `python3 --version` (on Windows, `py --version`) shows 3.11 to 3.15. If
    it doesn't, use a supported interpreter in the first command below, for example `python3.12` (on Windows,
    `py -3.12`).
 

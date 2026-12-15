@@ -38,7 +38,7 @@ include = [
 # Poetry needs an upper Python bound to lock, but the published metadata
 # (project.requires-python) keeps no upper bound.
 [tool.poetry.dependencies]
-python = ">=3.11,<5.0"
+python = ">=3.11,<4.0"
 
 [tool.poetry.group.dev.dependencies]
 pytest = "^9.2"

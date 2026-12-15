@@ -41,6 +41,7 @@ TACTICS = [
     ("stealth", "TA0005"),
     ("defense-impairment", "TA0112"),
 ]
+ID = "id"  # a variable name keeps the type checker from rejecting a string assigned to a UUID field
 TITLE = '    rule_name = "Hostile meta"'
 
 
@@ -416,7 +417,6 @@ def test_modified_date_and_date_time_are_written_like_date():
     ("fields", "message"),
     [
         pytest.param({"license": 5}, "Rule field 'license' must be a string, not int", id="license-number"),
-        pytest.param({"name": 5}, "Rule field 'name' must be a string, not int", id="name-number"),
         pytest.param({"taxonomy": 5}, "Rule field 'taxonomy' must be a string, not int", id="taxonomy-number"),
         pytest.param({"status": ["a"]}, "Rule field 'status' must be a status or a string, not list", id="status-list"),
         pytest.param(
@@ -707,6 +707,7 @@ def test_wrong_type_kept_by_collect_errors_in_text_key_is_rejected(field, noun, 
 @pytest.mark.parametrize(
     ("attribute", "value", "message"),
     [
+        pytest.param("name", 5, "Rule field 'name' must be a string, not int", id="name-number"),
         pytest.param("id", 5, "Rule field 'id' must be a UUID or a string, not int", id="id-number"),
         pytest.param("id", 0, "Rule field 'id' must be a UUID or a string, not int", id="id-zero"),
         pytest.param("id", b"x", "Rule field 'id' must be a UUID or a string, not bytes", id="id-bytes"),
@@ -734,10 +735,22 @@ def test_date_as_a_datetime_is_written_with_its_time():
     assert _convert(collection) == _expected("hostile_meta", [TITLE, '    date = "2024-02-03 04:05:06"'])
 
 
-def test_id_that_is_not_a_uuid_is_written_as_text_and_an_empty_one_is_left_out():
-    collection = _parse(collect_errors=True, id="not-a-uuid")
+def test_id_assigned_as_text_is_written_and_an_empty_one_is_left_out():
+    """pySigma 2.4.1 and later set an id that isn't a UUID to None while parsing, so text can reach the writer
+    only when a caller assigns it to the rule."""
+    collection = _parse()
+    setattr(collection.rules[0], ID, "not-a-uuid")
     assert _convert(collection) == _expected("hostile_meta", [TITLE, '    id = "not-a-uuid"'])
-    collection = _parse(collect_errors=True, id="")
+    collection = _parse()
+    setattr(collection.rules[0], ID, "")
+    assert _convert(collection) == _expected("hostile_meta", [TITLE])
+
+
+@pytest.mark.parametrize("bad_id", ["not-a-uuid", ""])
+def test_id_that_is_not_a_uuid_in_a_parsed_rule_is_left_out(bad_id):
+    """pySigma 2.4.1 and later (`from_dict_common_params` in sigma/rule/base.py) set the id to None."""
+    collection = _parse(collect_errors=True, id=bad_id)
+    assert collection.rules[0].id is None
     assert _convert(collection) == _expected("hostile_meta", [TITLE])
 
 

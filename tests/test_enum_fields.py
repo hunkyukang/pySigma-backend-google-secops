@@ -282,7 +282,7 @@ REJECTED: dict[str, tuple[str, str]] = {
     "cidr": ("Protocol|cidr: 10.0.0.0/8", _rejected_type("SigmaCIDRExpression")),
     "boolean": ("Initiated: true", _rejected_type("SigmaBool", DIRECTION)),
     "field reference": ("Protocol|fieldref: User", _rejected_type("SigmaFieldReference")),
-    "timestamp part": ("Protocol|hour: 3", _rejected_type("SigmaTimestampPart")),
+    "timestamp part": ("Protocol|hour: 3", "The SecOps backend doesn't support the timestamp modifier |hour"),
 }
 
 

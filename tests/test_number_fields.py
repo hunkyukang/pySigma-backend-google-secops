@@ -194,8 +194,6 @@ WRITTEN: dict[str, tuple[str, tuple[str, str]]] = {
     "null on a float field": ("security_result.risk_score: null", _is(FLOAT, "0")),
     # An expansion is written value by value; |windash leaves a value without a dash as it is.
     "windash": ("DestinationPort|windash: '443'", _is(INT32, "443")),
-    # A timestamp part is a SigmaNumber, so it is still compared with the whole field (the known bug #64).
-    "timestamp part": ("DestinationPort|hour: 3", _is(INT32, "3")),
     # The largest value of each integer type. int64's and uint64's are quoted: unquoted, pySigma reads them as
     # inexact floats (see REJECTED).
     "int32 maximum": ("DestinationPort: 2147483647", _is(INT32, "2147483647")),
@@ -520,6 +518,11 @@ REJECTED: dict[str, tuple[str, str]] = {
     "cidr": ("DestinationPort|cidr: 10.0.0.0/8", _rejected_type("SigmaCIDRExpression")),
     "boolean": ("DestinationPort: true", _rejected_type("SigmaBool")),
     "field reference": ("DestinationPort|fieldref: User", _rejected_type("SigmaFieldReference")),
+    "timestamp part": ("DestinationPort|hour: 3", "The SecOps backend doesn't support the timestamp modifier |hour"),
+    "timestamp comparison": (
+        "DestinationPort|hour|lt: 6",
+        "The SecOps backend doesn't support the timestamp modifier |hour",
+    ),
     # One bad value in a list rejects the rule, and the message names that value.
     "list with one bad value": ("DestinationPort: [80, '0443', 443]", _unreadable("0443")),
     # Each value of an expansion goes through the same checks: |base64offset gives base64 text.

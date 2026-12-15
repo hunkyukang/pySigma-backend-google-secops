@@ -183,6 +183,32 @@ def _backend(*extra: ProcessingPipeline, collect_errors: bool = False) -> SecOps
 
 
 @FORMATS
+@pytest.mark.parametrize("modifier", ["minute", "hour", "day", "week", "month", "year"])
+def test_timestamp_modifier_rejects_a_whole_field_comparison(modifier: str, output_format: str):
+    # A timestamp part is a SigmaNumber, but testing the hour is different from testing the whole timestamp (#64).
+    text = GOOD.replace("CommandLine: a", f"metadata.event_timestamp|{modifier}: 1")
+    with pytest.raises(SigmaFeatureNotSupportedByBackendError) as excinfo:
+        _backend().convert(SigmaCollection.from_yaml(text), output_format)
+    assert str(excinfo.value) == f"The SecOps backend doesn't support the timestamp modifier |{modifier}"
+
+
+@FORMATS
+def test_collect_errors_skips_a_timestamp_comparison_and_keeps_the_next_rule(tmp_path: Path, output_format: str):
+    bad = GOOD.replace("title: good", "title: calendar").replace(
+        "CommandLine: a", "metadata.event_timestamp|hour|gt: 6"
+    )
+    _write(tmp_path, {"bad.yml": bad, "good.yml": GOOD})
+    collection = SigmaCollection.load_ruleset([tmp_path / "bad.yml", tmp_path / "good.yml"])
+    assert [rule.title for rule in collection.rules] == ["calendar", "good"]
+    backend = _backend(collect_errors=True)
+    assert backend.convert(collection, output_format) == GOOD_QUERY[output_format]
+    [(rule, error)] = backend.errors
+    assert rule.title == "calendar"
+    assert type(error) is SigmaFeatureNotSupportedByBackendError
+    assert str(error) == f"The SecOps backend doesn't support the timestamp modifier |hour in {tmp_path / 'bad.yml'}"
+
+
+@FORMATS
 def test_a_directory_run_skips_each_unsupported_rule_and_converts_the_rest(tmp_path: Path, output_format: str):
     _write(tmp_path, {"z_good.yml": GOOD, "a_unmapped.yml": UNMAPPED_FIELD_RULE})
     _write(tmp_path, {name: text for name, (text, _) in BAD_RULES.items()})

@@ -101,6 +101,11 @@ by AttackIQ as `pysigma-backend-secops`.
 
 ### Fixed
 
+- The backend now reports `SigmaFeatureNotSupportedByBackendError` for timestamp modifiers
+  (`|minute`, `|hour`, `|day`, `|week`, `|month` and `|year`) in UDM search and YARA-L
+  ([#64](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/64)). Previously, a condition such as
+  `metadata.event_timestamp|hour: 6` compared the whole timestamp with 6. Lists and comparisons such as
+  `|hour|gt` could also lose the modifier.
 - `not` was dropped, or applied to the wrong part of a condition, in many rule shapes, so the query matched events
   the rule excludes. 1.0.0 did the same
   ([#30](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/30),
@@ -238,10 +243,8 @@ by AttackIQ as `pysigma-backend-secops`.
   ([#84](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/84)). 1.0.0 wrote the bare number, such
   as `metadata.product_event_type = 4663`, which compares text with a number. So `EventID: 4663` and
   `EventID: '4663'` both give `metadata.product_event_type = "4663" nocase`, and `ProcessId: 4` gives
-  `process_id = "4" nocase`. A timestamp part such as `EventID|hour: 1` is a number to pySigma, so it is quoted too
-  and is still compared with the whole field
-  ([#64](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/64)). A comparison (`|lt`, `|lte`,
-  `|gt`, `|gte`) on a string field, a single number that Python writes in exponent form (`0.0000001`, which pySigma
+  `process_id = "4" nocase`. A comparison (`|lt`, `|lte`, `|gt`, `|gte`) on a string field, a single number that Python
+  writes in exponent form (`0.0000001`, which pySigma
   reads as `1e-07`), and a whole number above 2^53 that pySigma reads as an inexact float (`9007199254740993`, read
   as `9007199254740992.0`) raise `SigmaFeatureNotSupportedByBackendError`: quote the value for the last two. Some
   spellings are changed before the backend sees them, so quote them too: pySigma reads `10.0` as 10, and the YAML

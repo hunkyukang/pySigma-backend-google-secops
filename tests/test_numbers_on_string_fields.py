@@ -99,9 +99,6 @@ WRITTEN: dict[str, tuple[str, tuple[str, str]]] = {
     "quoted number": ("EventID: '4663'", _quoted(EVENT_TYPE, "4663")),
     "quoted version": ("EventID: '10.0'", _quoted(EVENT_TYPE, "10.0")),
     "cased quoted number": ("EventID|cased: '4663'", (f'{EVENT_TYPE} = "4663"', f'{EVENT_TYPE} != "4663"')),
-    # A timestamp part is a SigmaNumber, so it is quoted too. It is still compared with the whole field, the known
-    # bug #64: this query doesn't test the hour.
-    "timestamp part": ("EventID|hour: 1", _quoted(EVENT_TYPE, "1")),
     # |all with numbers is one condition per number, each quoted.
     "all": (
         "EventID|all: [1, 2]",
@@ -193,6 +190,12 @@ def _comparison(operator: str, field: str = EVENT_TYPE) -> str:
 
 
 REJECTED: dict[str, tuple[str, str]] = {
+    "timestamp part": ("EventID|hour: 1", "The SecOps backend doesn't support the timestamp modifier |hour"),
+    "timestamp list": ("EventID|hour: [1, 2]", "The SecOps backend doesn't support the timestamp modifier |hour"),
+    "timestamp after a plain number in an OR": (
+        "- EventID: 4\n        - EventID|hour: 1",
+        "The SecOps backend doesn't support the timestamp modifier |hour",
+    ),
     "lt": ("EventID|lt: 5", _comparison("lt")),
     "lte": ("EventID|lte: 5", _comparison("lte")),
     "gt": ("EventID|gt: 5", _comparison("gt")),
@@ -214,7 +217,7 @@ REJECTED: dict[str, tuple[str, str]] = {
 @FORMATS
 @pytest.mark.parametrize("condition", CONDITIONS)
 @pytest.mark.parametrize("row", REJECTED)
-def test_a_comparison_or_a_number_without_its_digits_is_rejected(row: str, condition: str, output_format: str) -> None:
+def test_unsupported_number_on_a_string_field_is_rejected(row: str, condition: str, output_format: str) -> None:
     sel, message = REJECTED[row]
     with pytest.raises(SigmaFeatureNotSupportedByBackendError, match="^" + re.escape(message) + "$"):
         _convert(sel, condition, output_format)

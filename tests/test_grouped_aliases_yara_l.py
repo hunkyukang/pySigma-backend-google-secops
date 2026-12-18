@@ -11,6 +11,7 @@ The expected text is built from those rules (the helpers below), not copied from
 
 import copy
 import itertools
+from pathlib import Path
 
 import pytest
 
@@ -241,6 +242,7 @@ ORACLE_SHAPES = {
     "exists false": "namespace|exists: false",
     "list": "namespace|contains: [bc, x]",
     "all": "namespace|contains|all: [a, c]",
+    "list with empty": "namespace: [abc, '']",
 }
 
 
@@ -273,3 +275,75 @@ def test_a_query_expression_is_written_for_each_member_and_cant_be_negated():
     with pytest.raises(SigmaFeatureNotSupportedByBackendError) as error:
         backend.convert(SigmaCollection.from_yaml(rule.format(condition="not sel")), "yara_l")
     assert str(error.value) == "A negated SigmaQueryExpression condition isn't supported by the SecOps backend"
+
+
+def test_a_list_with_an_empty_string_is_written_value_by_value():
+    # An empty string means no member is set, which a list written once per member can't say: negated, it would
+    # need every member set. So each value is written by itself, and the empty one has the meaning above.
+    sel = "namespace: [abc, '']"
+    positive = "(" + _any('{m} = "abc" nocase') + " OR " + _every('{m} = "" nocase') + ")"
+    negated = _none('{m} != "abc" nocase') + " AND " + _some('{m} != "" nocase')
+    assert _yara_l(sel) == _rule_text(positive)
+    assert _yara_l(sel, "not sel") == _rule_text(negated)
+
+
+USER_MEMBERS = tuple(f"$event1.{member}" for member in SecOpsBackend.udm_schema["GroupedFields"]["user"])
+FILTER_RULE = """
+title: Alias
+logsource:
+    product: nosuchproduct
+detection:
+    selection:
+        principal.hostname: h
+    filter_main_system:
+        user|contains: SYSTEM
+    filter_main_empty:
+        user: ''
+    condition: selection and not 1 of filter_main_*
+"""
+
+
+def test_a_filter_on_an_empty_user_excludes_only_events_with_no_user():
+    collection = SigmaCollection.from_yaml(FILTER_RULE)
+    rule_text = SecOpsBackend(secops_udm_pipeline()).convert(collection, "yara_l")[0]
+    no_system = " AND ".join(_each("{m} != /SYSTEM/ nocase", USER_MEMBERS))
+    some_user = "(" + " OR ".join(_each('{m} != "" nocase', USER_MEMBERS)) + ")"
+    assert rule_text == _rule_text(f"{OTHER} AND {no_system} AND {some_user}")
+    line = rule_text.split("\n  events:\n    ")[1].split("\n\n  condition:")[0]
+    rule = collection.rules[0]
+    assert isinstance(rule, SigmaRule)
+    members = tuple(member.removeprefix("$event1.") for member in USER_MEMBERS)
+    empty = dict.fromkeys(members, "")
+    events: list[Event] = [
+        {**empty, "principal.hostname": "h"},
+        {**empty, "principal.hostname": "h", "principal.user.userid": "alice"},
+        {**empty, "principal.hostname": "h", "target.user.userid": "SYSTEM"},
+        {**empty, "principal.hostname": "h", "principal.user.userid": "alice", "src.user.userid": "SYSTEM"},
+    ]
+    assert list(disagreements(rule.detection.parsed_condition[0].parsed, line, events, {"user": members})) == []
+
+
+def test_a_bad_event_variable_on_an_alias_list_is_reported_as_written():
+    # Without the secops pipeline nothing checks the name before the backend. The list on the alias is rejected with
+    # the name the rule wrote, not one of the member names built from it.
+    rule = RULE.format(sel="$bad-x.namespace: [a, b]", condition="sel")
+    with pytest.raises(SigmaFeatureNotSupportedByBackendError) as error:
+        SecOpsBackend(ProcessingPipeline()).convert(SigmaCollection.from_yaml(rule))
+    assert str(error.value) == (
+        "Field name '$bad-x.namespace' can't be used in a SecOps query: field names may contain only ASCII letters, "
+        "digits and underscores, in dot-separated parts that don't start with a digit"
+    )
+
+
+def test_a_value_a_member_rejects_names_the_rule_file(tmp_path: Path):
+    # The alias takes the string, and the numeric member target.port rejects it.
+    path = tmp_path / "rule.yml"
+    path.write_text(RULE.format(sel="namespace: abc", condition="sel"), encoding="utf-8")
+    with pytest.raises(SigmaFeatureNotSupportedByBackendError) as error:
+        _MixedBackend(secops_udm_pipeline()).convert(SigmaCollection.load_ruleset([path]), "yara_l")
+    assert str(error.value) == (
+        "Value 'abc' can't be used on the numeric field 'target.port' (int32): write a whole number from 0 to "
+        f"2147483647 in decimal digits, without a sign, spaces or leading zeros in {path}"
+    )
+    assert error.value.source is not None
+    assert error.value.source.path == path

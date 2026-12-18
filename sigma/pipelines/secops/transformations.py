@@ -17,7 +17,7 @@ from sigma.processing.transformations.base import (
     ValueTransformation,
 )
 from sigma.rule import SigmaDetection, SigmaDetectionItem, SigmaRule
-from sigma.types import SigmaNumber, SigmaRegularExpression, SigmaString, SigmaType, SpecialChars
+from sigma.types import Placeholder, SigmaNumber, SigmaRegularExpression, SigmaString, SigmaType, SpecialChars
 
 from .errors import InvalidUDMFieldError
 from .event_types import EventSource, field_groups_for_event_types, resolve_event_source
@@ -73,8 +73,15 @@ class SetPrependMetadataTransformation(Transformation):
             self._pipeline.state["prepend_metadata"] = self.prepend_metadata
 
 
-# An algorithm prefix written ALGO=value: letters and digits, then "=" (#110).
+# An algorithm prefix written ALGO=value: ASCII letters and digits, then "=" (#110).
 _HASH_PREFIX = re.compile(r"([A-Za-z0-9]+)=")
+# The most characters of a rule's text an error message about a hash value repeats.
+_SHOWN_CHARACTERS = 64
+
+
+def _shown(text: str) -> str:
+    """text for an error message, quoted, cut to its first _SHOWN_CHARACTERS characters with "..." after them."""
+    return repr(text) if len(text) <= _SHOWN_CHARACTERS else repr(text[:_SHOWN_CHARACTERS]) + "..."
 
 
 def _stripped_hash_value(value: SigmaString, source: SigmaRuleLocation | None) -> SigmaString:
@@ -116,9 +123,9 @@ def _stripped_hash_value(value: SigmaString, source: SigmaRuleLocation | None) -
             name = match[1].lower()
             if name not in KNOWN_ALGORITHMS:
                 raise SigmaFeatureNotSupportedByBackendError(
-                    f"The hash value {str(value)!r} names the algorithm {match[1]!r}, which the SecOps backend can't "
-                    "search for: UDM keeps MD5, SHA1 and SHA256 digests in the hash fields and the import hash "
-                    "(IMPHASH) in target.process.file.file_metadata.pe.import_hash",
+                    f"The hash value {_shown(str(value))} names the algorithm {_shown(match[1])}, which the SecOps "
+                    "backend can't search for: UDM keeps MD5, SHA1 and SHA256 digests in the hash fields and the "
+                    "import hash (IMPHASH) in target.process.file.file_metadata.pe.import_hash",
                     source=source,
                 )
             algorithm = name
@@ -127,9 +134,10 @@ def _stripped_hash_value(value: SigmaString, source: SigmaRuleLocation | None) -
             changed = True
     if not changed:
         return value
-    if not any(isinstance(part, str) for part in parts):
+    # A placeholder (|expand) stands for text that a later step fills in, so it counts as something to search for.
+    if not any(isinstance(part, str | Placeholder) for part in parts):
         raise SigmaFeatureNotSupportedByBackendError(
-            f"The hash value {str(value)!r} has nothing after its algorithm prefix, so it can't be searched for",
+            f"The hash value {_shown(str(value))} has nothing after its algorithm prefix, so it can't be searched for",
             source=source,
         )
     stripped = type(value)()
@@ -144,7 +152,7 @@ class RemoveHashAlgoFromValueTransformation(DetectionItemTransformation):
     """Removes the algorithm prefix from each string value of a hash field, and sends import hashes to their field.
 
     The pipeline applies this to the field named hash, the grouped alias the common mappings give Hashes, md5,
-    sha1, sha256, sha512 and imphash (and grouped.hash, which an earlier step renames to hash). Each string value
+    sha1, sha256 and sha512 (and grouped.hash, which an earlier step renames to hash). Each string value
     goes through _stripped_hash_value, which removes ALGO|value and ALGO=value prefixes, records MD5, SHA1, SHA256
     and IMPHASH on the value (hashes.py) and rejects any other ALGO= prefix. Values that aren't strings (a |re
     pattern, a number, null, exists) are left as they are.
@@ -154,8 +162,9 @@ class RemoveHashAlgoFromValueTransformation(DetectionItemTransformation):
     every value of the item is an import hash, the item's field is renamed. When only some are, the item is split
     into one item for the import hashes and one for the rest, each with the item's modifiers, and the two are
     joined so the meaning is kept: with OR for a plain item (any value), with AND for |all (every value), and the
-    other way round when the item is negated (|neq), since NOT (a OR b) is (NOT a) AND (NOT b). This is the only
-    place that decides where an import hash goes, in both output formats.
+    other way round when the item is negated (|neq), since NOT (a OR b) is (NOT a) AND (NOT b). This step decides
+    where an IMPHASH= value goes, in both output formats; the field mappings send the Sigma fields imphash and
+    Imphash to the same field (mappings.py).
     """
 
     def apply_detection_item(self, detection_item: SigmaDetectionItem) -> SigmaDetection | None:
@@ -196,9 +205,9 @@ class RemoveHashAlgoFromValueTransformation(DetectionItemTransformation):
     @staticmethod
     def _item_with(item: SigmaDetectionItem, field: str | None, values: list[SigmaType]) -> SigmaDetectionItem:
         """A copy of item with another field and values, keeping its modifiers, linking, negation and source."""
-        copy = dataclasses.replace(item, field=field, value=values, auto_modifiers=False)
-        copy.original_value = values.copy()
-        return copy
+        # auto_modifiers=False: the values already carry the item's modifiers, which mustn't be applied twice. The
+        # new item's __post_init__ copies the values into original_value, so to_plain() writes the new values.
+        return dataclasses.replace(item, field=field, value=values, auto_modifiers=False)
 
 
 @dataclass

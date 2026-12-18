@@ -2,6 +2,8 @@ from collections.abc import Mapping
 from functools import lru_cache
 from types import MappingProxyType
 
+from .hashes import IMPORT_HASH_FIELD
+
 # TODO: Add mappings/transformations for LogonType to Authentication.Mechanism enum conversion for logon events
 
 
@@ -38,7 +40,10 @@ def get_field_mappings() -> dict[str, dict[str, str]]:
             "sha1": "hash",
             "sha256": "hash",
             "sha512": "hash",
-            "imphash": "hash",
+            # The grouped hash field has no import hash member; Google's WINDOWS_SYSMON parser writes the import hash
+            # to IMPORT_HASH_FIELD (hashes.py, #110). Imphash is how Sysmon and SigmaHQ spell the field.
+            "imphash": IMPORT_HASH_FIELD,
+            "Imphash": IMPORT_HASH_FIELD,
         },
         "process": {
             "CommandLine": "target.process.command_line",

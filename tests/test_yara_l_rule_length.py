@@ -4,6 +4,8 @@ A tenant rejected a rule of 2,908,030 characters: "provided string is too long: 
 1000000". The backend checks the finished rule's length, in YARA-L only; UDM search has no known limit.
 """
 
+from pathlib import Path
+
 import pytest
 
 from sigma.backends.secops import SecOpsBackend
@@ -65,3 +67,23 @@ def test_the_default_format_has_no_limit():
     assert SecOpsBackend(secops_udm_pipeline()).convert(_rule(MAX_RULE_CHARACTERS + 1)) == [
         f'principal.hostname = "{value}" nocase'
     ]
+
+
+def test_the_limit_counts_characters_not_bytes():
+    # SecOps's message counts "max rule characters"; a rule of the limit in characters is written even when it is
+    # longer in UTF-8 bytes.
+    value = "\u00e9" * (MAX_RULE_CHARACTERS - FRAME)
+    collection = SigmaCollection.from_yaml(RULE.format(value=value))
+    assert SecOpsBackend(secops_udm_pipeline()).convert(collection, "yara_l") == [
+        'rule sigma_long {\n  meta:\n    rule_name = "Long"\n\n  events:\n'
+        f'    $event1.principal.hostname = "{value}" nocase\n\n  condition:\n    $event1\n}}'
+    ]
+
+
+def test_a_rule_over_the_limit_names_the_rule_file(tmp_path: Path):
+    path = tmp_path / "rule.yml"
+    path.write_text(RULE.format(value="a" * (MAX_RULE_CHARACTERS + 1 - FRAME)), encoding="utf-8")
+    with pytest.raises(SigmaFeatureNotSupportedByBackendError) as error:
+        SecOpsBackend(secops_udm_pipeline()).convert(SigmaCollection.load_ruleset([path]), "yara_l")
+    assert error.value.source is not None
+    assert error.value.source.path == path

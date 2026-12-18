@@ -7,14 +7,19 @@ Google's WINDOWS_SYSMON parser writes it to. Any other ``ALGO=`` prefix is rejec
 left for the backend.
 """
 
+from pathlib import Path
+
 import pytest
 
 from sigma.backends.secops import SecOpsBackend
 from sigma.collection import SigmaCollection
 from sigma.exceptions import SigmaFeatureNotSupportedByBackendError
 from sigma.pipelines.secops import secops_udm_pipeline
-from sigma.pipelines.secops.hashes import hash_algorithm
-from sigma.rule import SigmaDetectionItem, SigmaRule
+from sigma.pipelines.secops.hashes import hash_algorithm, with_hash_algorithm
+from sigma.processing.pipeline import ProcessingItem, ProcessingPipeline
+from sigma.processing.transformations import ValueListPlaceholderTransformation
+from sigma.rule import SigmaDetection, SigmaDetectionItem, SigmaRule
+from sigma.types import SigmaString
 
 RULE = """
 title: Hash values
@@ -64,6 +69,9 @@ def _convert(detection: str, condition: str = "sel", output_format: str = "defau
             f"hash = /aa/ nocase AND {IMPORT_HASH} = /bb/ nocase",
         ),
         ("Hashes|neq: ['MD5=aa', 'IMPHASH=bb']", f'hash != "aa" nocase AND {IMPORT_HASH} != "bb" nocase'),
+        # A value without a prefix stays with the other hashes when the import hashes are split off.
+        ("Hashes: ['IMPHASH=aa', 'bb']", f'(hash = "bb" nocase OR {IMPORT_HASH} = "aa" nocase)'),
+        ("Hashes|neq: ['IMPHASH=aa', 'bb']", f'hash != "bb" nocase AND {IMPORT_HASH} != "aa" nocase'),
     ],
 )
 def test_algorithm_prefix_is_removed_and_imphash_goes_to_its_field(detection: str, query: str):
@@ -89,6 +97,12 @@ def test_a_split_imphash_condition_is_negated_by_de_morgan(condition: str, query
         ("Hashes|contains: 'SHA256|abc'", "hash = /abc/ nocase"),
         ("Hashes: 'MD5|abc'", 'hash = "abc" nocase'),
         ("Hashes: 'SHA512|abc'", 'hash = "abc" nocase'),
+        # Everything up to the last "|" is removed.
+        ("Hashes: 'MD5|x|abc'", 'hash = "abc" nocase'),
+        # An ALGO= prefix is ASCII letters and digits only: full-width letters and "_" don't make one, so the value
+        # is kept as it is.
+        ("Hashes: '\uff2d\uff24\uff15=abc'", 'hash = "\uff2d\uff24\uff15=abc" nocase'),
+        ("Hashes: 'SHA_256=abc'", 'hash = "SHA_256=abc" nocase'),
         # #87: a regular expression is left as it is, and written as one.
         ("Hashes|re: 'MD5=[a-f0-9]{32}|x'", "hash = /MD5=[a-f0-9]{32}|x/"),
         # #95: a number, null and exists reach the backend unchanged.
@@ -112,6 +126,8 @@ def test_other_values_keep_their_meaning(detection: str, query: str):
         ("'sha256|aa'", "sha256"),
         ("'IMPHASH|aa'", "imphash"),
         ("'SHA512|aa'", None),
+        ("'MD5|x|aa'", None),
+        ("'M*D5|aa'", None),
         ("'aa'", None),
     ],
 )
@@ -165,3 +181,126 @@ def test_an_unknown_prefix_is_collected_with_collect_errors(output_format: str):
             "target.process.file.file_metadata.pe.import_hash",
         )
     ]
+
+
+@pytest.mark.parametrize("field", ["imphash", "Imphash"])
+@pytest.mark.parametrize(
+    ("output_format", "query"),
+    [
+        ("default", f'{PREFIX}{IMPORT_HASH} = "0123abcd" nocase'),
+        (
+            "yara_l",
+            'rule hash_values {\n  meta:\n    rule_name = "Hash values"\n    status = "test"\n\n  events:\n'
+            '    $event1.metadata.event_type = "PROCESS_LAUNCH"\n'
+            f'    $event1.{IMPORT_HASH} = "0123abcd" nocase\n\n  condition:\n    $event1\n}}',
+        ),
+    ],
+)
+def test_the_imphash_fields_map_to_the_import_hash_field(field: str, output_format: str, query: str):
+    assert _convert(f"{field}: '0123abcd'", output_format=output_format) == query
+
+
+HASH_MEMBERS: list[str] = SecOpsBackend.udm_schema["GroupedFields"]["hash"]
+H_VALUES = ProcessingPipeline(
+    items=[ProcessingItem(ValueListPlaceholderTransformation())], vars={"h": ["aa", "bb"]}, priority=30
+)
+
+
+@pytest.mark.parametrize(
+    ("output_format", "query"),
+    [
+        ("default", f"{PREFIX}hash = /aa|bb/ nocase"),
+        (
+            "yara_l",
+            'rule hash_values {\n  meta:\n    rule_name = "Hash values"\n    status = "test"\n\n  events:\n'
+            '    $event1.metadata.event_type = "PROCESS_LAUNCH"\n    ('
+            + " OR ".join(f"$event1.{member} = /aa|bb/ nocase" for member in HASH_MEMBERS)
+            + ")\n\n  condition:\n    $event1\n}",
+        ),
+    ],
+)
+def test_a_placeholder_after_the_prefix_is_something_to_search_for(output_format: str, query: str):
+    # The placeholder is filled in after the hash step, which builds new values; they lose the recorded algorithm, so
+    # in YARA-L they go to every member of hash.
+    rule = RULE.format(detection="Hashes|expand: 'MD5=%h%'", condition="sel")
+    backend = SecOpsBackend(secops_udm_pipeline() + H_VALUES)
+    assert backend.convert(SigmaCollection.from_yaml(rule), output_format) == [query]
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        (
+            "SHA512=" + "a" * 100,
+            f"The hash value {'SHA512=' + 'a' * 57!r}... names the algorithm 'SHA512', which the SecOps backend "
+            "can't search for: UDM keeps MD5, SHA1 and SHA256 digests in the hash fields and the import hash "
+            "(IMPHASH) in target.process.file.file_metadata.pe.import_hash",
+        ),
+        (
+            "X" * 100 + "=aa",
+            f"The hash value {'X' * 64!r}... names the algorithm {'X' * 64!r}..., which the SecOps backend "
+            "can't search for: UDM keeps MD5, SHA1 and SHA256 digests in the hash fields and the import hash "
+            "(IMPHASH) in target.process.file.file_metadata.pe.import_hash",
+        ),
+        (
+            "SHA1=" + "*" * 70,
+            f"The hash value {'SHA1=' + '*' * 59!r}... has nothing after its algorithm prefix, so it can't be "
+            "searched for",
+        ),
+    ],
+)
+def test_an_error_repeats_at_most_64_characters_of_the_value(value: str, message: str):
+    with pytest.raises(SigmaFeatureNotSupportedByBackendError) as error:
+        _convert(f"Hashes: '{value}'")
+    assert str(error.value) == message
+
+
+@pytest.mark.parametrize("value", ["'SHA512=aa'", "'MD5='"])
+def test_a_rejected_hash_value_names_the_rule_file(tmp_path: Path, value: str):
+    path = tmp_path / "rule.yml"
+    path.write_text(RULE.format(detection=f"Hashes: {value}", condition="sel"), encoding="utf-8")
+    with pytest.raises(SigmaFeatureNotSupportedByBackendError) as error:
+        SecOpsBackend(secops_udm_pipeline()).convert(SigmaCollection.load_ruleset([path]))
+    assert error.value.source is not None
+    assert error.value.source.path == path
+
+
+def test_a_changed_item_is_marked_and_can_still_be_saved():
+    # pySigma's conditions on applied processing items read the mark, and to_dict() reads original_value, which holds
+    # the values as the modifiers left them; reading the saved rule applies |contains again, which changes nothing.
+    rule = SigmaRule.from_yaml(RULE.format(detection="Hashes|contains: 'MD5=aa'", condition="sel"))
+    secops_udm_pipeline().apply(rule)
+    item = rule.detection.detections["sel"].detection_items[0]
+    assert isinstance(item, SigmaDetectionItem)
+    assert item.was_processed_by("secops_remove_hash_algo_from_hashes")
+    assert rule.to_dict()["detection"]["sel"] == {"hash|contains": "*aa*"}
+    reloaded = SigmaRule.from_dict(rule.to_dict()).detection.detections["sel"].detection_items[0]
+    assert isinstance(reloaded, SigmaDetectionItem)
+    assert [str(value) for value in reloaded.value] == ["*aa*"]
+
+
+def test_a_split_item_keeps_its_modifiers_once():
+    # Each half of a split item keeps the item's modifiers without applying them again to values that already
+    # carry them, and each half is marked as processed by the hash step.
+    rule = SigmaRule.from_yaml(RULE.format(detection="Hashes|contains: ['MD5=aa', 'IMPHASH=bb']", condition="sel"))
+    secops_udm_pipeline().apply(rule)
+    split = rule.detection.detections["sel"].detection_items[0]
+    assert isinstance(split, SigmaDetection)
+    halves = [half for half in split.detection_items if isinstance(half, SigmaDetectionItem)]
+    assert [
+        (half.field, [str(value) for value in half.value], half.was_processed_by("secops_remove_hash_algo_from_hashes"))
+        for half in halves
+    ] == [("hash", ["*aa*"], True), (IMPORT_HASH, ["*bb*"], True)]
+
+
+class _NotAString:
+    """An object that isn't a SigmaString, with the attribute the hash step uses to record an algorithm."""
+
+    _secops_hash_algorithm = "md5"
+
+
+def test_an_algorithm_is_read_only_from_a_string_and_only_a_known_one():
+    assert hash_algorithm(with_hash_algorithm(SigmaString("aa"), "md5")) == "md5"
+    assert hash_algorithm(_NotAString()) is None
+    assert hash_algorithm(with_hash_algorithm(SigmaString("aa"), "sha512")) is None
+    assert hash_algorithm(SigmaString("aa")) is None

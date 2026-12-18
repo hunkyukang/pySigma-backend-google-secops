@@ -6,12 +6,15 @@ aliases Google lists under ``grouped`` before the UDM field check, so every late
 the alias. ``grouped.namespace`` isn't one of them and stays an unknown UDM field.
 """
 
+import copy
+
 import pytest
 
 from sigma.backends.secops import SecOpsBackend
 from sigma.collection import SigmaCollection
-from sigma.pipelines.secops import secops_udm_pipeline
+from sigma.pipelines.secops import postprocessing, secops_udm_pipeline
 from sigma.pipelines.secops.errors import InvalidUDMFieldError
+from sigma.pipelines.secops.transformations import GroupedAliasFieldNameTransformation
 from sigma.processing.pipeline import ProcessingItem, ProcessingPipeline
 from sigma.processing.transformations import FieldMappingTransformation
 
@@ -86,6 +89,38 @@ def test_grouped_name_in_fields_gets_no_outcome_line_without_the_secops_pipeline
         '    $event1.principal.hostname = "h" nocase\n'
         "\n  outcome:\n"
         "    $field_principal_hostname = array_distinct($event1.principal.hostname)\n"
+        "\n  condition:\n"
+        "    $event1\n"
+        "}"
+    ]
+
+
+def test_only_names_that_are_also_grouped_aliases_are_renamed():
+    # A name the schema lists under grouped but not in GroupedFields isn't an alias the backend knows, so it isn't
+    # renamed: the bundled schema has none, so a schema of the test's own is used.
+    schema = {"TopLevelFields": {"grouped": {"hash": {}, "extra": {}}}, "GroupedFields": {"hash": [], "namespace": []}}
+    assert GroupedAliasFieldNameTransformation(schema).mapping == {"grouped.hash": "hash"}
+
+
+def test_a_grouped_name_that_isnt_an_alias_keeps_its_outcome_line(monkeypatch: pytest.MonkeyPatch):
+    # The outcome step leaves out grouped.<name> only for a name in GroupedFields. With hash taken out of that list,
+    # grouped.hash is an ordinary string field of the schema and gets its line.
+    schema = copy.deepcopy(postprocessing._UDM_SCHEMA)
+    del schema["GroupedFields"]["hash"]
+    monkeypatch.setattr(postprocessing, "_UDM_SCHEMA", schema)
+    pipeline = ProcessingPipeline(items=[ProcessingItem(FieldMappingTransformation({"Host": "principal.hostname"}))])
+    rule = RULE.format(field="principal.hostname", value="h") + "fields:\n    - grouped.hash\n"
+    queries = SecOpsBackend(pipeline).convert(SigmaCollection.from_yaml(rule), "yara_l")
+    assert queries == [
+        "rule grouped_names {\n"
+        "  meta:\n"
+        '    rule_name = "Grouped names"\n'
+        '    status = "test"\n'
+        '    fields = "$event1.grouped.hash"\n'
+        "\n  events:\n"
+        '    $event1.principal.hostname = "h" nocase\n'
+        "\n  outcome:\n"
+        "    $field_grouped_hash = array_distinct($event1.grouped.hash)\n"
         "\n  condition:\n"
         "    $event1\n"
         "}"

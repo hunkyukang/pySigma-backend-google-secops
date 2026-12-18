@@ -14,7 +14,9 @@ from sigma.collection import SigmaCollection
 from sigma.pipelines.secops import secops_udm_pipeline
 from sigma.processing.pipeline import ProcessingItem, ProcessingPipeline
 from sigma.processing.transformations.base import StringValueTransformation
+from sigma.rule import SigmaRule
 from sigma.types import SigmaString
+from tests.query_oracle import Event, disagreements
 
 RULE = """
 title: Routing
@@ -85,6 +87,10 @@ def test_the_members_by_algorithm():
         (f"Hashes|contains: '{MD5}'", None, f"/{MD5}/ nocase"),
         (f"Hashes|re: '{MD5}'", None, f"/{MD5}/"),
         ("Hashes: 'SHA512|aa'", None, '"aa" nocase'),
+        # A SHA512 digest is 128 hex digits; no member holds one.
+        (f"Hashes: '{SHA256 * 2}'", None, f'"{SHA256 * 2}" nocase'),
+        # A wildcard inside the text before "|" means it doesn't name an algorithm; the text is still removed.
+        ("Hashes: 'M*D5|aa'", None, '"aa" nocase'),
     ],
 )
 def test_a_value_goes_to_the_members_for_its_algorithm(sel: str, algorithm: str | None, text: str):
@@ -156,3 +162,38 @@ REBUILD = ProcessingPipeline(items=[ProcessingItem(_RebuildStrings())], priority
 )
 def test_a_rebuilt_value_falls_back_to_its_length_or_every_member(sel: str, algorithm: str | None, text: str):
     assert _yara_l(sel, pipeline=REBUILD) == _rule_text(_any(algorithm, f"= {text}"))
+
+
+def _events_line(rule_text: str) -> str:
+    """The query line of a rule's events: section, after the event-type line."""
+    return rule_text.split("\n  events:\n    ")[1].split("\n\n  condition:")[0].split("\n    ", 1)[1]
+
+
+@pytest.mark.parametrize("condition", ["sel", "not sel"])
+def test_a_list_with_an_empty_string_is_written_value_by_value(condition: str):
+    # The empty string means no member is set, so it goes to all 13 members as an AND, while the SHA1 digest goes to
+    # the four sha1 members. Written as one list per member, the md5 and sha256 members would get only the empty
+    # value, which can't be written as a regular expression.
+    sel = f"hash: ['{SHA1}', '']"
+    sha1 = f'"{SHA1}" nocase'
+    if condition == "sel":
+        every_empty = "(" + " AND ".join(f'{member} = "" nocase' for member in _members(None)) + ")"
+        line = f"({_any('sha1', '= ' + sha1)} OR {every_empty})"
+    else:
+        some_set = "(" + " OR ".join(f'{member} != "" nocase' for member in _members(None)) + ")"
+        line = f"{_none('sha1', '!= ' + sha1)} AND {some_set}"
+    collection = SigmaCollection.from_yaml(RULE.format(sel=sel, condition=condition))
+    rule_text = SecOpsBackend(secops_udm_pipeline()).convert(collection, "yara_l")[0]
+    assert rule_text == _rule_text(line)
+    rule = collection.rules[0]
+    assert isinstance(rule, SigmaRule)
+    members = tuple(HASH_MEMBERS)
+    empty: Event = dict.fromkeys(members, "")
+    events: list[Event] = [
+        empty,
+        {**empty, "target.process.file.sha1": SHA1},
+        {**empty, "target.process.file.md5": MD5},
+        {**empty, "target.process.file.md5": MD5, "about.file.sha1": SHA1},
+    ]
+    tree = rule.detection.parsed_condition[0].parsed
+    assert list(disagreements(tree, _events_line(rule_text), events, {"hash": members})) == []

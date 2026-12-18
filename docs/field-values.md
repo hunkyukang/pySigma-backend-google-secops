@@ -121,7 +121,7 @@ Unverified, until a SecOps tenant confirms them
 
 Sigma rules write Sysmon's `Hashes` values as `ALGO=value` (`MD5=09D2...`, `IMPHASH=AAAA`), and some as `ALGO|value`.
 UDM keeps each digest alone in a field for its algorithm, so the pipeline removes the prefix from the values of every
-field mapped to the grouped field `hash` (`Hashes`, `md5`, `sha1`, `sha256`, `sha512`, `imphash`, and `hash` or
+field mapped to the grouped field `hash` (`Hashes`, `md5`, `sha1`, `sha256`, `sha512`, and `hash` or
 `grouped.hash` written directly) ([#110](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/110)):
 
 | Rule | Query (`prepend_metadata=False`) |
@@ -134,9 +134,12 @@ field mapped to the grouped field `hash` (`Hashes`, `md5`, `sha1`, `sha256`, `sh
 
 - `MD5=`, `SHA1=`, `SHA256=` and `IMPHASH=`, in any case, are removed, and the wildcards that `|contains`,
   `|startswith` and `|endswith` add are kept. Any other `ALGO=` prefix, such as `SHA512=`, is an error that names
-  the algorithm, because UDM has no field for that digest. So is a value with nothing after its prefix.
+  the algorithm, because UDM has no field for that digest. So is a value with nothing after its prefix. The Sigma
+  field `sha512` still maps to `hash`, so its values are compared with fields that hold MD5, SHA1 and SHA256 digests
+  ([#158](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/158)).
 - `ALGO|value` keeps the part after the last `|`, whatever the text before it.
-- An `IMPHASH` value goes to `target.process.file.file_metadata.pe.import_hash`, because Google's
+- An `IMPHASH` value goes to `target.process.file.file_metadata.pe.import_hash`, as do the values of the Sigma
+  fields `imphash` and `Imphash` (the field mappings send them there), because Google's
   [WINDOWS_SYSMON parser page](https://docs.cloud.google.com/chronicle/docs/ingestion/default-parsers/windows-sysmon)
   says "IMPHASH extracted field is mapped to the target.process.file.file_metadata.pe.import_hash UDM field", and the
   grouped field `hash` has no import hash member. That isn't checked on a tenant yet

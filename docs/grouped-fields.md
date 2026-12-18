@@ -20,7 +20,7 @@ the bundled schema lists them:
 | `user` | `about.user.userid`, `observer.user.userid`, `principal.user.user_display_name`, `principal.user.userid`, `principal.user.windows_sid`, `src.user.userid`, `target.user.user_display_name`, `target.user.userid`, `target.user.windows_sid` |
 
 The common field mappings send several Sigma fields to a grouped field, for example `Hashes`, `md5`, `sha1`,
-`sha256`, `sha512` and `imphash` to `hash`, and `ComputerName`, `User` and `IpAddress` to `hostname`, `user` and
+`sha256` and `sha512` to `hash`, and `ComputerName`, `User` and `IpAddress` to `hostname`, `user` and
 `ip` (see [Field mappings](field-mappings.md)).
 
 ## The default format (UDM search)
@@ -58,10 +58,12 @@ it:
 - A value list is written as one list per member, joined with `OR`, so each value matches as it does in the default
   format, with the same limits (see
   [#18](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/18) and
-  [#28](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/28)).
+  [#28](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/28)). A list that holds an empty string
+  is written value by value instead, so the empty string keeps the meaning above.
 - `|all` is an `AND` of the values, each an `OR` of the members.
-- A value the backend rejects on the grouped field (a comparison such as `|gt`, a field reference, a boolean) is
-  rejected in both formats, with the grouped field's name in the error.
+- A value the backend rejects on the grouped field is rejected in both formats, with the same error. The error for
+  a comparison such as `|gt` names the grouped field; the errors for a field reference and a boolean, which come from
+  pySigma, name no field.
 - In a rule, `!=` on a member that can hold several values may match an event where only some of its values differ
   ([#75](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/75)).
 - A grouped field gets no line in `outcome:`; it stays in the `meta:` `fields` line (see [Usage](usage.md)).
@@ -71,7 +73,8 @@ it:
 On `hash`, a value whose algorithm the backend can tell goes only to the members for that algorithm: four `md5`, four
 `sha1` and five `sha256` fields. The algorithm comes from the value's `MD5=`, `SHA1=` or `SHA256=` prefix, or, for a
 value of only hexadecimal digits without wildcards, from its length (32, 40 or 64). Any other value goes to all 13
-members. An `IMPHASH=` value goes to `target.process.file.file_metadata.pe.import_hash` in both formats. The
+members. An `IMPHASH=` value, and the Sigma fields `imphash` and `Imphash`, go to
+`target.process.file.file_metadata.pe.import_hash` in both formats. The
 [Hashes section of Field values](field-values.md#hashes) has the details. This assumes a digest of one algorithm is
 never stored in another algorithm's field.
 

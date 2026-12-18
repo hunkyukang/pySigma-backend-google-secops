@@ -365,9 +365,6 @@ _HASH_ALIAS = "hash"
 _HASH_LENGTHS = {32: "md5", 40: "sha1", 64: "sha256"}
 _HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
 
-# The condition types _field_condition returns for a value it writes itself (everything but a query expression's text).
-_MEMBER_PART_TYPES = (_Comparison, _BoolComparison, _AnyOf, _AllOf, _FunctionCall)
-
 
 @dataclass(frozen=True)
 class _Written:
@@ -677,7 +674,7 @@ class SecOpsBackend(TextQueryBackend):
         condition = self._field_condition(cond, state)
         members = self._member_fields(cond.field, cond.value)
         if members is not None:
-            condition = self._member_condition(cond, state, members, condition)
+            condition = self._member_condition(cond, state, members)
         if isinstance(condition, (_Comparison, _BoolComparison, _AnyOf, _AllOf, _FunctionCall, _AnyMember)):
             return _Written(condition.text(negated), "NOT" if negated else "", False)
         if negated:
@@ -745,20 +742,18 @@ class SecOpsBackend(TextQueryBackend):
         cond: ConditionFieldEqualsValueExpression,
         state: ConversionState,
         members: tuple[str, ...],
-        alias_condition: Any,
     ) -> _AnyMember | str:
         """Write a condition on a grouped alias in YARA-L as the same condition on each member (see _AnyMember).
 
-        alias_condition is what _field_condition wrote for the alias itself; it is used only for a query
-        expression, whose text the backend can't take apart: each member's text is put in parentheses and they are
-        joined with OR, ((t1) OR (t2)), which can't be negated. Every other value gives an _AnyMember whose parts
-        come from _field_condition for each member, so a member whose type has a writer in _TYPED_WRITERS gets
-        that writer. null, an empty string and exists: false hold when no member is set, and the others when any
-        member matches (#55, T2).
+        A query expression is text the backend can't take apart: each member's text is put in parentheses and they
+        are joined with OR, ((t1) OR (t2)), which can't be negated. Every other value gives an _AnyMember whose parts
+        come from _field_condition for each member (which writes every other value type itself, or raises), so a
+        member whose type has a writer in _TYPED_WRITERS gets that writer. null, an empty string and exists: false
+        hold when no member is set, and the others when any member matches (#55, T2).
         """
         value = cond.value
         parts = [self._field_condition(self._member_cond(cond, member), state) for member in members]
-        if isinstance(value, SigmaQueryExpression) or not isinstance(alias_condition, _MEMBER_PART_TYPES):
+        if isinstance(value, SigmaQueryExpression):
             return "(" + " OR ".join(f"({part})" for part in parts) + ")"
         every = (
             isinstance(value, SigmaNull)
@@ -924,6 +919,11 @@ class SecOpsBackend(TextQueryBackend):
         if members is not None and any(self._typed_field_type(member) is not None for member in members):
             # A grouped alias in YARA-L is written member by member (_list_written); a member with a typed writer
             # can't take a regular expression, so each value goes through _field_written instead.
+            return False
+        if members is not None and any(isinstance(arg.value, SigmaString) and not arg.value.s for arg in args):
+            # An empty string on an alias means no member is set (_member_condition, #55 T2), which a list written
+            # per member can't say: negated, it would need every member set, and on hash a member could be left
+            # with only the empty value, an empty regular expression. Each value goes through _field_written.
             return False
         return self._typed_field_type(args[0].field) is None
 

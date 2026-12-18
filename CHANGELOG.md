@@ -124,15 +124,19 @@ by AttackIQ as `pysigma-backend-secops`.
   ([#148](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/148)). `grouped.namespace` is rejected
   as an unknown UDM field.
 - Hash values ([#110](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/110)): the prefixes
-  `MD5=`, `SHA1=`, `SHA256=` and `IMPHASH=` (any case) are removed, as `ALGO|` already was, keeping wildcards and
-  `|cased` ([#15](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/15)). An IMPHASH value is
-  searched for in `target.process.file.file_metadata.pe.import_hash`, where Google's WINDOWS_SYSMON parser puts the
-  import hash, in both formats. Any other `ALGO=` prefix, and a value with nothing after its prefix, raise
-  `SigmaFeatureNotSupportedByBackendError`. In YARA-L a hash is compared only with the members for its algorithm
-  (from its prefix, or from its length when it is 32, 40 or 64 hex digits without wildcards), and with all 13
-  members otherwise. A `|re` pattern on a hash field is kept as a regular expression
-  ([#87](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/87)), and a number, `null` or
-  `|exists` converts instead of crashing
+  `MD5=`, `SHA1=`, `SHA256=` and `IMPHASH=` (any case) and `ALGO|` are removed, keeping wildcards and `|cased`.
+  1.0.0 removed only `ALGO|`, and lost the leading wildcard of `|contains`, so `Hashes|contains: 'SHA256|abc'` became
+  `hash = /^abc/ nocase` ([#15](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/15)). An
+  IMPHASH value, and the values of the Sigma fields `imphash` and `Imphash`, are searched for in
+  `target.process.file.file_metadata.pe.import_hash`, where Google's WINDOWS_SYSMON parser puts the import hash, in
+  both formats; 1.0.0 mapped `imphash` to `hash` and rejected `Imphash`. Any other `ALGO=` prefix, and a value with
+  nothing after its prefix, raise `SigmaFeatureNotSupportedByBackendError`. The Sigma field `sha512` still maps to
+  `hash` ([#158](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/158)). In YARA-L a hash is
+  compared only with the members for its algorithm (from its prefix, or from its length when it is 32, 40 or 64 hex
+  digits without wildcards), and with all 13 members otherwise. A `|re` pattern on a hash field is a regular
+  expression; 1.0.0 matched it as plain text
+  ([#87](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/87)). A number, `null` or `|exists` on a
+  hash field converts; 1.0.0 failed with an `AttributeError`
   ([#95](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/95)).
 - A YARA-L rule longer than 1,000,000 characters, the most SecOps accepts in one rule, raises
   `SigmaFeatureNotSupportedByBackendError` instead of producing a rule SecOps rejects. See

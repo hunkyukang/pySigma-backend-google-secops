@@ -233,17 +233,20 @@ npx -y markdownlint-cli@0.45.0 --disable MD013 -- *.md docs
      is never merged). `''`, `null`, `|exists` and comparisons go on to the numeric writer and are never merged; any
      other string is an error;
   8. converts enum values;
-  9. in string values of the field `hash` (mapped from `Hashes`, `md5`, `sha1`, `sha256`, `sha512` and `imphash`, or
-     written as `hash` or `grouped.hash`), removes the algorithm prefix (`RemoveHashAlgoFromValueTransformation`,
+  9. in string values of the field `hash` (mapped from `Hashes`, `md5`, `sha1`, `sha256` and `sha512`, or written
+     as `hash` or `grouped.hash`), removes the algorithm prefix (`RemoveHashAlgoFromValueTransformation`,
      #110), working on the value's parts so wildcards, `|cased` and escapes are kept (#15): `ALGO|value` keeps the
      part after the last `|`, and `MD5=`, `SHA1=`, `SHA256=` and `IMPHASH=` (any case, after any leading `*`) are
      removed. The algorithm (MD5, SHA1, SHA256 or IMPHASH, from either form) is recorded on the value as a plain
      attribute (`with_hash_algorithm` in `hashes.py`). Any other `ALGO=` prefix, and a value with nothing left after
-     its prefix, raise `SigmaFeatureNotSupportedByBackendError`. Values that aren't strings (`|re`, numbers, `null`,
+     its prefix (a `|expand` placeholder counts as something after it), raise
+     `SigmaFeatureNotSupportedByBackendError`; the error repeats at most 64 characters of the value. The Sigma field
+     `sha512` still maps to `hash` (#158). Values that aren't strings (`|re`, numbers, `null`,
      `|exists`) are left alone (#87, #95). An IMPHASH value goes to `IMPORT_HASH_FIELD`
      (`target.process.file.file_metadata.pe.import_hash`, from Google's WINDOWS_SYSMON parser page; #55 T6): an item
      of only import hashes is renamed, and a mixed one is split in two, joined with OR (AND for `|all`, swapped for
-     `|neq`). This is the only place that decides where an import hash goes, in both formats.
+     `|neq`). This step decides where an `IMPHASH=` value goes, in both formats; the field mappings (step 4) send
+     the Sigma fields `imphash` and `Imphash` to the same field.
 
   When `prepend_metadata` is true (the default), a postprocessing step adds `metadata.event_type = ...` in front of
   each query, joined to it with AND: `metadata.event_type = "PROCESS_LAUNCH" AND <query>`. Several event types are
@@ -625,7 +628,7 @@ These apply to all Python code in the repository, including tests and `utils/`.
   the repository root, `ruff check .` and `ruff format --check .`: ruff also formats Python code blocks in Markdown
   files, so checking only `sigma/` misses them.
 - **Pyright** for type checking, at the latest version (pinned in the dev dependencies and updated with each new
-  release), over the package, the tests and `utils/` alike. The code has 48 known errors, which a planned
+  release), over the package, the tests and `utils/` alike. The code has 47 known errors, which a planned
   typing change will fix before CI enforces pyright. New code adds no new errors. A targeted
   `# pyright: ignore[<rule>]` is acceptable only for a mistake in a third-party annotation, or where the backend
   deliberately differs from a pySigma annotation (as `convert_condition` does, for the `None` pySigma returns for a
@@ -825,7 +828,7 @@ These rules come from bugs that reviews found in this package.
   `_ATTACK_TECHNIQUE` in `sigma/pipelines/secops/postprocessing.py`, `_EVENT_VARIABLE`, `_FIELD_NAME`,
   `_VARIABLE_NAME`, `_VARIABLE_NAME_OTHER_CHARS` and the event-type condition that `is_event_type_condition` builds
   from an event variable in `sigma/pipelines/secops/yara_l_sections.py`,
-  `_PLAIN_NUMBER` in
+  `_PLAIN_NUMBER` and `_HASH_PREFIX` in
   `sigma/pipelines/secops/transformations.py`, and `_INTEGER_TEXT` and `_DECIMAL_TEXT` in
   `sigma/backends/secops/secops.py`.
 - **Escaping:** the code that writes text from a rule's values into the query, all in
@@ -888,7 +891,7 @@ These rules come from bugs that reviews found in this package.
   - **Backend:** `SecOpsBackend._check_field_name` (`sigma/backends/secops/secops.py`) raises
     `SigmaFeatureNotSupportedByBackendError` unless the whole name matches `FIELD_NAME_PATTERN`: dot-separated parts
     of ASCII letters, digits and underscores, each starting with a letter or underscore, optionally after one `$name.`
-    event variable (the yara_l pipeline adds `$event1.`). It runs whatever pipeline is used, from four places:
+    event variable (the yara_l pipeline adds `$event1.`). It runs whatever pipeline is used, from five places:
     - the `escape_and_quote_field` override, which the value writers (the backend's and pySigma 2.2.0's) call for
       every condition type except CIDR (field references included);
     - `_field_written`, before any value writer runs, because pySigma's `convert_condition_field_eq_val_cidr` writes
@@ -897,6 +900,8 @@ These rules come from bugs that reviews found in this package.
       building a list of values, so a bad name is rejected before any value is written. They pass the location the
       condition carries; the `escape_and_quote_field` override has none, and for an error with no location pySigma
       fills in the rule's file when it handles the error.
+    - `_list_written`, which checks a grouped alias's name in YARA-L before writing a list for each of its members,
+      so a bad name is reported as the rule wrote it, not as one of the member names built from it.
   - **Outside the query:** the names in `rule.fields` aren't checked by either of those (the pipeline checks only
     detection fields). They reach the `meta:` `fields` line through `quoted_string`, and the YARA-L `outcome:`
     section only for a field in `udm_field_schema.json` (outcome field kinds: written for string, number and enum

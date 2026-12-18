@@ -101,11 +101,11 @@ by AttackIQ as `pysigma-backend-secops`.
 
 ### Fixed
 
-- The backend now reports `SigmaFeatureNotSupportedByBackendError` for timestamp modifiers
-  (`|minute`, `|hour`, `|day`, `|week`, `|month` and `|year`) in UDM search and YARA-L
-  ([#64](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/64)). Previously, a condition such as
-  `metadata.event_timestamp|hour: 6` compared the whole timestamp with 6. Lists and comparisons such as
-  `|hour|gt` could also lose the modifier.
+- Timestamp modifiers (`|minute`, `|hour`, `|day`, `|week`, `|month` and `|year`) raise
+  `SigmaFeatureNotSupportedByBackendError` in UDM search and YARA-L, also in lists, under `not` and in comparisons
+  such as `|hour|gt` ([#64](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/64)). 1.0.0 dropped
+  the modifier and compared the whole field with the number: `EventID|hour: 1` gave
+  `metadata.product_event_type = 1`.
 - `not` was dropped, or applied to the wrong part of a condition, in many rule shapes, so the query matched events
   the rule excludes. 1.0.0 did the same
   ([#30](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/30),
@@ -244,12 +244,12 @@ by AttackIQ as `pysigma-backend-secops`.
   ([#84](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/84)). 1.0.0 wrote the bare number, such
   as `metadata.product_event_type = 4663`, which compares text with a number. So `EventID: 4663` and
   `EventID: '4663'` both give `metadata.product_event_type = "4663" nocase`, and `ProcessId: 4` gives
-  `process_id = "4" nocase`. A comparison (`|lt`, `|lte`, `|gt`, `|gte`) on a string field, a single number that Python
-  writes in exponent form (`0.0000001`, which pySigma
-  reads as `1e-07`), and a whole number above 2^53 that pySigma reads as an inexact float (`9007199254740993`, read
-  as `9007199254740992.0`) raise `SigmaFeatureNotSupportedByBackendError`: quote the value for the last two. Some
-  spellings are changed before the backend sees them, so quote them too: pySigma reads `10.0` as 10, and the YAML
-  loader reads `0443` as 291, `0x10` as 16 and `1_000` as 1000. A list of numbers on a string field is unchanged
+  `process_id = "4" nocase`. A comparison (`|lt`, `|lte`, `|gt`, `|gte`) on a string field, a single number that
+  Python writes in exponent form (`0.0000001`, which pySigma reads as `1e-07`), and a whole number above 2^53 that
+  pySigma reads as an inexact float (`9007199254740993`, read as `9007199254740992.0`) raise
+  `SigmaFeatureNotSupportedByBackendError`: quote the value for the last two. Some spellings are changed before the
+  backend sees them, so quote them too: pySigma reads `10.0` as 10, and the YAML loader reads `0443` as 291, `0x10`
+  as 16 and `1_000` as 1000. A list of numbers on a string field is unchanged
   (#28, #18), and its numbers aren't checked: `EventID: [9007199254740993, 1]` gives `/9007199254740992.0|1/ nocase`.
   On SigmaHQ's `rules/` directory at commit 9688134, the text changes in 67 rules:
   66 test `EventID` (one of them also tests `ProcessId`) and one tests a registry value's data.

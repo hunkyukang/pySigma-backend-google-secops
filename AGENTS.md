@@ -285,7 +285,14 @@ npx -y markdownlint-cli@0.45.0 --disable MD013 -- *.md docs
   - `field_types.py`: `udm_field_type()`, which finds a UDM field's type (string, number, enum, and so on) in the
     schema, and the `$event1.` prefix helper; `validators.py` uses it to check field names. `value_type()` and
     `value_kind()` give a grouped name its members' shared type, and the backend uses them to find enum, numeric,
-    bool and string fields. `INTEGER_MAXIMUMS` and `FLOAT_MAXIMUMS` give each numeric type's largest value;
+    bool and string fields. `INTEGER_MAXIMUMS` and `FLOAT_MAXIMUMS` give each numeric type's largest value.
+    `top_level_fields_of()` is the only reader of `TopLevelFields` for a name's first part (#146).
+    It gives the shared noun fields for a name in `Nouns`, the entry for any other event field, and `None` for anything
+    else, including `noun`. `noun` is the schema's internal key for the fields the nouns share, not a field SecOps has,
+    so `noun.hostname` is rejected. `udm_field_type`, `is_valid_udm_field_value` and `utils/compare_udm_schemas.py`
+    (`_first_parts`, `_first_level`) use it. One other reader of `TopLevelFields` doesn't look up a name's first part:
+    `_counts` in `utils/compare_udm_schemas.py` counts the keys, which include the internal `noun`. Search for another
+    reader with `grep -rn 'TopLevelFields' sigma utils`;
   - `validators.py`: UDM field-name checks;
   - `errors.py`: `InvalidUDMFieldError`, a `SigmaTransformationError` that names the field, and the rule file when
     the rule was loaded from a file.

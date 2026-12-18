@@ -37,9 +37,11 @@ from sigma.pipelines.secops.field_types import (
     value_type,
 )
 from sigma.pipelines.secops.grouping import clear_recorded_queries, record_query_without_bare_or
+from sigma.pipelines.secops.hashes import hash_algorithm
 from sigma.pipelines.secops.postprocessing import YaraLPostprocessingTransformation
 from sigma.pipelines.secops.quoting import _check_no_line_break, quoted_string
 from sigma.pipelines.secops.yara_l import yara_l_pipeline
+from sigma.pipelines.secops.yara_l_sections import MAX_RULE_CHARACTERS
 from sigma.policy.regex_engine import RE2RegexEngine
 from sigma.processing.pipeline import ProcessingPipeline
 from sigma.rule import SigmaRule
@@ -357,6 +359,12 @@ class _AnyMember:
         return joined if negated and not self.every else f"({joined})"
 
 
+# The grouped alias whose values are routed to members by hash algorithm (SecOpsBackend._member_fields), the lengths
+# of the hex digests that tell an unprefixed value's algorithm, and the digits a hex digest is made of (ASCII only).
+_HASH_ALIAS = "hash"
+_HASH_LENGTHS = {32: "md5", 40: "sha1", 64: "sha256"}
+_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+
 # The condition types _field_condition returns for a value it writes itself (everything but a query expression's text).
 _MEMBER_PART_TYPES = (_Comparison, _BoolComparison, _AnyOf, _AllOf, _FunctionCall)
 
@@ -667,7 +675,7 @@ class SecOpsBackend(TextQueryBackend):
         # builds during conversion, such as one value of a windash expansion, has no "source" attribute.
         self._check_field_name(cond.field, source=source)
         condition = self._field_condition(cond, state)
-        members = self._member_fields(cond.field)
+        members = self._member_fields(cond.field, cond.value)
         if members is not None:
             condition = self._member_condition(cond, state, members, condition)
         if isinstance(condition, (_Comparison, _BoolComparison, _AnyOf, _AllOf, _FunctionCall, _AnyMember)):
@@ -680,13 +688,18 @@ class SecOpsBackend(TextQueryBackend):
         # text has no OR outside parentheses; a query expression on any other field is text the backend can't read.
         return _Written(condition, "", members is None)
 
-    def _member_fields(self, field: str) -> tuple[str, ...] | None:
+    def _member_fields(self, field: str, value: Any = None) -> tuple[str, ...] | None:
         """The member fields a grouped alias stands for in a YARA-L rule, with the event variable in front, or None.
 
         Only a name with an event variable in front ($event1.hash, which the yara_l pipeline writes) whose rest is a
         key of the schema's GroupedFields has members; they are that key's list, in the schema's order. In the
         default format a name has no event variable and the alias is written as it is: UDM search accepts it (#55,
         U1), and a YARA-L rule doesn't (#145). Every other name gives None.
+
+        For the alias hash, a value whose algorithm _hash_value_algorithm finds goes only to the members for that
+        algorithm: those whose name ends in .md5, .sha1 or .sha256. This assumes a digest of one algorithm is never
+        kept in another algorithm's field. Any other value, or no value, goes to every member, as does a value whose
+        algorithm no member has.
         """
         if not field.startswith("$"):
             return None
@@ -694,7 +707,31 @@ class SecOpsBackend(TextQueryBackend):
         members = self.udm_schema["GroupedFields"].get(name)
         if members is None:
             return None
+        if name == _HASH_ALIAS and value is not None:
+            algorithm = self._hash_value_algorithm(value)
+            routed = [member for member in members if member.rsplit(".", 1)[-1] == algorithm]
+            members = routed or members
         return tuple(f"{variable}.{member}" for member in members)
+
+    @staticmethod
+    def _hash_value_algorithm(value: Any) -> str | None:
+        """The algorithm of a value on the alias hash: md5, sha1, sha256, or None when it can't be told.
+
+        It is the algorithm the pipeline's hash step recorded from an MD5=, SHA1= or SHA256= prefix (or ALGO|), and
+        otherwise, for a string without wildcards made only of hexadecimal digits, the algorithm whose digest has
+        its length: 32 for MD5, 40 for SHA1 and 64 for SHA256 (#110). A |re pattern, a value with wildcards and any
+        other length give None. A value the hash step didn't see, or that a later step rebuilt, has no recorded
+        algorithm and falls back to its length or to every member, which can only widen the search.
+        """
+        recorded = hash_algorithm(value)
+        if recorded is not None:
+            return recorded
+        if not isinstance(value, SigmaString) or not all(isinstance(part, str) for part in value.s):
+            return None
+        text = "".join(cast(list[str], value.s))
+        if not all(char in _HEX_DIGITS for char in text):
+            return None
+        return _HASH_LENGTHS.get(len(text))
 
     @staticmethod
     def _member_cond(cond: ConditionFieldEqualsValueExpression, member: str) -> ConditionFieldEqualsValueExpression:
@@ -1598,9 +1635,15 @@ class SecOpsBackend(TextQueryBackend):
                 return _Written(self.convert_condition_as_in_not_expression(cond, state), "NOT", False)
             return _Written(cast(str, self.convert_condition_as_in_expression(cond, state)), "", False)
         self._check_field_name(first.field, source=getattr(first, "source", None))
+        args = cast(list[ConditionFieldEqualsValueExpression], cond.args)
+        # Each member gets the values routed to it (for hash, by algorithm, see _member_fields); a member no value
+        # is routed to is left out.
+        routed = [set(self._member_fields(arg.field, arg.value) or members) for arg in args]
+        pairs = list(zip(args, routed, strict=True))
         lists = [
-            type(cond)([self._member_cond(cast(ConditionFieldEqualsValueExpression, arg), member) for arg in cond.args])
+            type(cond)([self._member_cond(arg, member) for arg, targets in pairs if member in targets])
             for member in members
+            if any(member in targets for targets in routed)
         ]
         if negated:
             return _Written(
@@ -1812,6 +1855,14 @@ class SecOpsBackend(TextQueryBackend):
         """
         self.last_processing_pipeline.state["output_format"] = "yara_l"
         query = self.last_processing_pipeline.postprocess_query(rule, query)
+        if isinstance(query, str) and len(query) > MAX_RULE_CHARACTERS:
+            # SecOps rejects a longer rule (#55, T3). A grouped alias written as its members (#145) and long value
+            # lists make the largest rules; writing a long list as a data table lookup is #155.
+            raise SigmaFeatureNotSupportedByBackendError(
+                f"The YARA-L rule is {len(query):,} characters long, more than the {MAX_RULE_CHARACTERS:,} characters "
+                "SecOps accepts in a rule",
+                source=rule.source,
+            )
         return query
 
     def finalize_output_yara_l(self, queries: list[Any]) -> Any:

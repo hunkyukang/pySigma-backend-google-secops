@@ -114,9 +114,12 @@ the number's digits as a quoted string with `nocase`, the same as those digits q
   [#18](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/18)). The checks on a single number
   don't apply in a list: `EventID: [9007199254740993, 1]` is written `/9007199254740992.0|1/ nocase`, so quote the
   values.
-- A timestamp part such as `EventID|hour: 1` is a number to pySigma, so it is written `= "1" nocase` and compared with
-  the whole field, not the hour (the known bug
-  [#64](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/64)).
+
+**Timestamp modifiers** (`|minute`, `|hour`, `|day`, `|week`, `|month` and `|year`) raise
+`SigmaFeatureNotSupportedByBackendError` in both output formats
+([#64](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/64)). For example,
+`metadata.event_timestamp|hour: 6` asks for the hour of the event. The backend can't extract that part of a timestamp,
+so it rejects the rule. This also applies to lists, negated conditions and comparisons such as `|hour|gt`.
 
 A **boolean** field (type `bool` in the bundled UDM schema, such as `network.is_proxy`) takes the literals `true` and
 `false`. Google's search syntax reference says "Boolean fields accept true or false (case-insensitive, no quotes

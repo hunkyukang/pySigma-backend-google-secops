@@ -880,18 +880,15 @@ NEGATED_BY_SHAPE: dict[type, str] = {
     SigmaCIDRExpression: "cidr",
     SigmaExpansion: "windash",
 }
-# A timestamp part is a SigmaNumber, so it is written as a number (the known bug #64).
-TIMESTAMP_PART = SigmaTimestampPart
-# These two have no negated or positive form in the backend: since pySigma 2.4.1 pySigma's own writer raises
-# SigmaFeatureNotSupportedByBackendError for both, so the backend's _unsupported isn't involved. Each is the shape and
-# that writer's whole message. The message is pySigma's text (the tests pass on pySigma 2.2.0 through 2.5.0, so it
-# hasn't changed so far), which a later pySigma 2.x may reword. It shows that the error came from that value's
-# writer; the error type is what sigma-cli needs to skip the rule with -s.
+# Since pySigma 2.4.1, its writers raise SigmaFeatureNotSupportedByBackendError for booleans and field references.
+# The backend rejects timestamp parts before writing a number (#64). None of these go through _unsupported.
+# Check each writer's full message and the error type sigma-cli needs to skip the rule with -s.
 REJECTED: dict[type, tuple[str, str]] = {
     # Initiated maps to network.direction, an enum field, which rejects a boolean with its own message
     # (tests/test_enum_fields.py), so a string field is used here.
     SigmaBool: ("Image: true", "Boolean value True not supported by the backend."),
     SigmaFieldReference: ("Image|fieldref: User", "Field reference expression is not supported by backend."),
+    SigmaTimestampPart: ("DestinationPort|hour: 3", "The SecOps backend doesn't support the timestamp modifier |hour"),
 }
 # A query expression is written positively and rejected when negated: test_negated_plain_text_condition_is_rejected.
 REJECTED_WHEN_NEGATED = SigmaQueryExpression
@@ -912,7 +909,7 @@ def test_the_walker_reports_a_type_nobody_handles():
 
 
 def test_every_value_type_is_negated_or_rejected():
-    handled = [*NEGATED_BY_SHAPE, TIMESTAMP_PART, *REJECTED, REJECTED_WHEN_NEGATED]
+    handled = [*NEGATED_BY_SHAPE, *REJECTED, REJECTED_WHEN_NEGATED]
     assert _not_covered(_all_subclasses(SigmaType), handled) == []
 
 
@@ -922,16 +919,11 @@ def test_the_shape_for_a_value_type_uses_that_type(value_type: type):
     assert value_type in set(_leaf_types(_tree(_rule(SHAPES[shape], "not sel"))))
 
 
-def test_a_negated_timestamp_part_is_written_as_a_number():
-    rule = _rule("DestinationPort|hour: 3", "not sel")
-    assert TIMESTAMP_PART in set(_leaf_types(_tree(rule)))
-    assert _convert(rule, "default") == [_expected("PORT != 3", "default")]
-
-
 @FORMATS
 @pytest.mark.parametrize("value_type", REJECTED, ids=lambda t: t.__name__)
 def test_a_value_type_without_a_negated_form_is_rejected(value_type: type, output_format: str):
     sel, message = REJECTED[value_type]
+    assert value_type in set(_leaf_types(_parsed_tree(SigmaCollection.from_yaml(_rule(sel, "not sel")))))
     with pytest.raises(SigmaFeatureNotSupportedByBackendError) as excinfo:
         _convert(_rule(sel, "sel"), output_format)
     assert str(excinfo.value) == message

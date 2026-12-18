@@ -58,6 +58,7 @@ from sigma.types import (
     SigmaRegularExpression,
     SigmaRegularExpressionFlag,
     SigmaString,
+    SigmaTimestampPart,
     SpecialChars,
 )
 
@@ -641,8 +642,8 @@ class SecOpsBackend(TextQueryBackend):
     ) -> _Comparison | _BoolComparison | _AnyOf | _AllOf | _FunctionCall | Any:
         """Write a field condition for each value type pySigma 2.2.0 has (see its convert_condition_field_eq_val).
 
-        A field whose kind of value (see value_type in field_types.py) has a writer in _TYPED_WRITERS goes to that
-        writer first, for every value type except a query expression: an enum field to
+        Timestamp parts are unsupported. For other values except query expressions, a field whose kind of value
+        (see value_type in field_types.py) has a writer in _TYPED_WRITERS goes to that writer first: an enum field to
         _enum_condition, a numeric field to _number_condition and a bool field to _bool_condition. A number or a
         comparison on a string field (or a grouped field whose members are all strings) goes to
         _number_on_string_field. For other fields: strings, numbers, regular expressions, comparisons, null and
@@ -653,6 +654,14 @@ class SecOpsBackend(TextQueryBackend):
         _field_written writes it as an OR of its values, each of which comes back here.
         """
         value = cond.value
+        # A timestamp part is a SigmaNumber, including inside a comparison such as |hour|gt. Writing just its
+        # number would compare the whole field and silently discard the modifier (#64).
+        operand = value.number if isinstance(value, SigmaCompareExpression) else value
+        if isinstance(operand, SigmaTimestampPart):
+            raise SigmaFeatureNotSupportedByBackendError(
+                f"The SecOps backend doesn't support the timestamp modifier |{operand.timestamp_part.name.lower()}",
+                source=getattr(cond, "source", None),
+            )
         typed = self._typed_field_type(cond.field)
         if typed is not None and not isinstance(value, SigmaQueryExpression):
             # A query expression is text the operator's pipeline supplies.
@@ -668,8 +677,7 @@ class SecOpsBackend(TextQueryBackend):
             return self._number_on_string_field(cond, field)
         if isinstance(value, SigmaNumber):
             # A number on a field with no typed writer that isn't a string field (a timestamp, bytes and so on, #94,
-            # or a field the schema doesn't have). SigmaTimestampPart is a SigmaNumber, so a timestamp part
-            # (|hour, |day, ...) is written as a plain number and compared with the whole field, a known bug (#64).
+            # or a field the schema doesn't have).
             return _Comparison(field, "=", str(value))
         if isinstance(value, SigmaRegularExpression):
             # _regex_literal adds the / delimiters and rejects the patterns it can't write: see its docstring.
@@ -707,8 +715,7 @@ class SecOpsBackend(TextQueryBackend):
         A string field holds text, so SecOps has no number to compare a bare 4663 with. A number is written as the
         quoted string of its digits with nocase, exactly as the same digits quoted in the rule are written
         (EventID: 4663 and EventID: '4663' give the same query), through _string_literal so escaping is shared. A
-        comparison has no meaning on text and is rejected. A SigmaTimestampPart (|hour, ...) is a SigmaNumber too,
-        so it is also quoted; it is still compared with the whole field, the known bug #64.
+        comparison has no meaning on text and is rejected.
 
         This is a branch of _field_condition, not an entry in _TYPED_WRITERS: a "string" entry would make
         decide_convert_condition_as_in_expression send every string list down the one-comparison-per-value path,
@@ -778,8 +785,12 @@ class SecOpsBackend(TextQueryBackend):
         if not super().decide_convert_condition_as_in_expression(cond, state):
             return False
         # pySigma's checks above make sure every argument is a condition on one and the same field.
-        first_arg = cast(ConditionFieldEqualsValueExpression, cond.args[0])
-        return self._typed_field_type(first_arg.field) is None
+        args = cast(list[ConditionFieldEqualsValueExpression], cond.args)
+        # pySigma accepts timestamp parts as numbers in a list. Send each condition to _field_condition so it
+        # can reject the modifier before the list becomes a regular expression, also under NOT.
+        if any(isinstance(arg.value, SigmaTimestampPart) for arg in args):
+            return False
+        return self._typed_field_type(args[0].field) is None
 
     def _enum_condition(
         self, cond: ConditionFieldEqualsValueExpression, enum_type: UDMFieldType
@@ -980,9 +991,7 @@ class SecOpsBackend(TextQueryBackend):
           (https://docs.cloud.google.com/chronicle/docs/yara-l/match-syntax). On a SecOps tenant, target.port = 0
           finds events that have no target.port value and target.port != 0 finds every event that has one, in UDM
           search and in YARA-L (#55). Only target.port was checked; on other numeric fields the backend relies on
-          Google's documented zero value. field = 0 also matches a field that holds a real 0;
-        - a SigmaTimestampPart (|hour, |day, ...) is a SigmaNumber, so it is written as a plain number and
-          compared with the whole field, the known bug #64.
+          Google's documented zero value. field = 0 also matches a field that holds a real 0.
 
         The number text must be one the field's type can hold (see _number_text): non-negative, a whole number on
         an integer field, and no larger than the type's maximum. Every other value type (wildcards, including

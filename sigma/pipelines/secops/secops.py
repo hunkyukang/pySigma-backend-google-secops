@@ -19,6 +19,7 @@ from .transformations import (
     ConvertSysmonRegistryEventTypeTransformation,
     EnsureValidUDMFieldsTransformation,
     EventTypeFieldMappingTransformation,
+    GroupedAliasFieldNameTransformation,
     RemoveHashAlgoFromValueTransformation,
     SetPrependMetadataTransformation,
     SetRuleEventSourceTransformation,
@@ -89,6 +90,13 @@ def _convert_enum_values_proc_item() -> ProcessingItem:
     )
 
 
+def _grouped_alias_field_name_proc_item() -> ProcessingItem:
+    return ProcessingItem(
+        identifier="secops_grouped_alias_field_names",
+        transformation=GroupedAliasFieldNameTransformation(udm_schema),
+    )
+
+
 def _udm_validation_proc_item() -> ProcessingItem:
     return ProcessingItem(
         identifier="secops_udm_validation",
@@ -124,6 +132,7 @@ def secops_udm_pipeline(prepend_metadata: bool = True) -> ProcessingPipeline:
             _convert_sysmon_registry_event_type_proc_item(),
             _event_type_field_mapping_proc_item(),
             _common_field_mappings_proc_item(),
+            _grouped_alias_field_name_proc_item(),
             _udm_validation_proc_item(),
             _convert_integrity_level_proc_item(),
             _convert_enum_values_proc_item(),

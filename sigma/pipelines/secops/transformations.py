@@ -38,6 +38,29 @@ class PrependEventVariableTransformation(FieldMappingTransformation):
         return f"$event1.{field}"
 
 
+class GroupedAliasFieldNameTransformation(FieldMappingTransformation):
+    """Renames ``grouped.<alias>`` to ``<alias>`` for the grouped aliases SecOps lists under ``grouped`` (#148).
+
+    UDM search's grouped aliases (``hash``, ``ip``, ``user`` and the others in the schema's ``GroupedFields``) search
+    every one of their member fields. Google's UDM field list also lists eight of them as fields of ``grouped``
+    (``TopLevelFields["grouped"]`` in the schema), so ``grouped.hash`` passes the UDM field check. But on a SecOps
+    tenant ``grouped.hash = "<hash>"`` is accepted in UDM search and in a YARA-L rule and finds no events, while
+    ``hash = "<the same hash>"`` and the member field ``principal.process.file.sha256`` find them (#55, U5, G8 and
+    G9). So a rule that writes ``grouped.<alias>`` is treated as writing ``<alias>``: the later steps, the hash step
+    included, then see one name, and the backend writes the alias as it writes any other grouped alias.
+
+    Only names that are in both ``TopLevelFields["grouped"]`` and ``GroupedFields`` are renamed. ``grouped.namespace``
+    is not in the first, so it is left as it is and the UDM field check rejects it. pySigma's field mapping applies
+    the renaming to detection fields, field references, the rule's ``fields`` list and a correlation rule's fields.
+
+    ``udm_schema`` is the UDM field schema that lists the grouped aliases.
+    """
+
+    def __init__(self, udm_schema: dict):
+        aliases = sorted(set(udm_schema["TopLevelFields"].get("grouped", {})) & set(udm_schema["GroupedFields"]))
+        super().__init__({f"grouped.{alias}": alias for alias in aliases})
+
+
 @dataclass
 class SetPrependMetadataTransformation(Transformation):
     prepend_metadata: bool

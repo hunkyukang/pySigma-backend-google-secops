@@ -106,6 +106,10 @@ by AttackIQ as `pysigma-backend-secops`.
   such as `|hour|gt` ([#64](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/64)). 1.0.0 dropped
   the modifier and compared the whole field with the number: `EventID|hour: 1` gave
   `metadata.product_event_type = 1`.
+- The names `noun` and `noun.<field>` (for example `noun.hostname`) are rejected as field names in both output
+  formats, including inside a value list. `noun` is the schema's internal name for the fields that `principal`,
+  `target`, `src` and the other nouns share. It isn't a UDM field
+  ([#146](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/146)).
 - `not` was dropped, or applied to the wrong part of a condition, in many rule shapes, so the query matched events
   the rule excludes. 1.0.0 did the same
   ([#30](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/30),

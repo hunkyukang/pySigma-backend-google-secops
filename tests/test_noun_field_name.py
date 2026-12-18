@@ -47,3 +47,22 @@ def test_noun_field_is_rejected(sel: str, output_format: str):
 
 def test_a_noun_name_is_still_written():
     assert _convert("        principal.hostname: x", "default") == 'principal.hostname = "x" nocase'
+
+
+def test_a_noun_name_in_fields_gets_no_outcome_line():
+    rule = RULE.format(sel="        principal.hostname: x") + "fields:\n    - noun.hostname\n    - principal.hostname\n"
+    queries = SecOpsBackend(secops_udm_pipeline()).convert(SigmaCollection.from_yaml(rule), "yara_l")
+    assert queries == [
+        "rule sigma_t {\n"
+        "  meta:\n"
+        '    rule_name = "t"\n'
+        '    status = "test"\n'
+        '    fields = "$event1.noun.hostname, $event1.principal.hostname"\n'
+        "\n  events:\n"
+        '    $event1.principal.hostname = "x" nocase\n'
+        "\n  outcome:\n"
+        "    $field_principal_hostname = array_distinct($event1.principal.hostname)\n"
+        "\n  condition:\n"
+        "    $event1\n"
+        "}"
+    ]

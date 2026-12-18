@@ -145,11 +145,14 @@ def top_level_fields_of(name: str, udm_schema: dict[str, Any]) -> dict[str, Any]
     A noun (``principal``, ``target``, ``src`` and the other names in ``Nouns``) has
     the fields the schema keeps under its internal ``noun`` entry of ``TopLevelFields``. Any other event field
     (``metadata``, ``network`` ...) has its own entry. ``noun`` itself is the schema's name for the shared noun
-    fields, not a field SecOps has, so it and anything else the schema doesn't list gives ``None``.
+    fields, not a field SecOps has, so it, even if ``Nouns`` listed it, and anything else the schema doesn't list
+    give ``None``.
     """
+    if name == "noun":
+        return None
     if name in udm_schema["Nouns"]:
         return udm_schema["TopLevelFields"]["noun"]
-    if name != "noun" and name in udm_schema["TopLevelFields"]:
+    if name in udm_schema["TopLevelFields"]:
         return udm_schema["TopLevelFields"][name]
     return None
 

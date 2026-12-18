@@ -197,7 +197,7 @@ def _schema_paths(udm_schema, max_depth=3):
     return sorted(paths | {f"{p}.nosuchfield" for p in paths} | {f"{p}.{p}" for p in paths})
 
 
-def test_is_valid_udm_field_agrees_with_the_old_walk(udm_schema):
+def test_is_valid_udm_field_differs_from_the_old_walk_only_on_noun_names(udm_schema):
     tricky = [
         "",
         ".",
@@ -219,7 +219,6 @@ def test_is_valid_udm_field_agrees_with_the_old_walk(udm_schema):
     assert wrong
     assert all(p == "noun" or p.startswith("noun.") for p in wrong)
     assert all(_old_is_valid_udm_field(p, udm_schema) and not is_valid_udm_field(p, udm_schema) for p in wrong)
-    assert {p for p in paths if p == "noun" or p.startswith("noun.")} >= set(wrong)
     assert {
         p for p in paths if (p == "noun" or p.startswith("noun.")) and _old_is_valid_udm_field(p, udm_schema)
     } == set(wrong)

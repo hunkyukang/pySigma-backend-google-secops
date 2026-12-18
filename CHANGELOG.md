@@ -108,8 +108,8 @@ by AttackIQ as `pysigma-backend-secops`.
   `metadata.product_event_type = 1`.
 - The names `noun` and `noun.<field>` (for example `noun.hostname`) are rejected as field names in both output
   formats, including inside a value list. `noun` is the schema's internal name for the fields that `principal`,
-  `target`, `src` and the other nouns share. It isn't a UDM field
-  ([#146](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/146)).
+  `target`, `src` and the other nouns share. It isn't a UDM field, and a `fields` entry such as `noun.hostname` gets no
+  YARA-L `outcome:` line ([#146](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/146)).
 - `not` was dropped, or applied to the wrong part of a condition, in many rule shapes, so the query matched events
   the rule excludes. 1.0.0 did the same
   ([#30](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/30),

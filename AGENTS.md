@@ -286,7 +286,7 @@ npx -y markdownlint-cli@0.45.0 --disable MD013 -- *.md docs
     schema, and the `$event1.` prefix helper; `validators.py` uses it to check field names. `value_type()` and
     `value_kind()` give a grouped name its members' shared type, and the backend uses them to find enum, numeric,
     bool and string fields. `INTEGER_MAXIMUMS` and `FLOAT_MAXIMUMS` give each numeric type's largest value.
-    `top_level_fields_of()` in `field_types.py` is the only reader of `TopLevelFields` for a name's first part (#146).
+    `top_level_fields_of()` is the only reader of `TopLevelFields` for a name's first part (#146).
     It gives the shared noun fields for a name in `Nouns`, the entry for any other event field, and `None` for anything
     else, including `noun`. `noun` is the schema's internal key for the fields the nouns share, not a field SecOps has,
     so `noun.hostname` is rejected. `udm_field_type`, `is_valid_udm_field_value` and `utils/compare_udm_schemas.py`

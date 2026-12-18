@@ -11,7 +11,8 @@ import pytest
 from sigma.backends.secops import SecOpsBackend
 from sigma.collection import SigmaCollection
 from sigma.pipelines.secops import secops_udm_pipeline
-from sigma.pipelines.secops.validators import is_valid_udm_field, is_valid_udm_field_value
+from sigma.pipelines.secops.field_types import udm_field_type
+from sigma.pipelines.secops.validators import is_valid_udm_field
 from utils.get_field_schema_from_docs import add_grouped_fields
 
 SCHEMA = json.loads(
@@ -106,7 +107,9 @@ def test_metadata_event_type_has_the_two_new_names() -> None:
     ],
 )
 def test_renamed_enum_values_are_accepted_in_both_spellings(field: str, value: str) -> None:
-    assert is_valid_udm_field_value(field, value, SCHEMA)
+    field_type = udm_field_type(field, SCHEMA)
+    assert field_type is not None
+    assert value in field_type.enum_names
 
 
 # The regenerated schema has enumerated types named like these fields, and the fields are typed

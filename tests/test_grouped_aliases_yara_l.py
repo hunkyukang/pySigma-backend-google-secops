@@ -1,0 +1,275 @@
+"""A grouped alias in a YARA-L rule is written as its member fields (#145).
+
+A YARA-L rule has no field for a grouped alias: on a SecOps tenant $event1.hash doesn't compile, and
+$event1.grouped.hash compiles but finds no events (#55, G8 and G9). So in YARA-L the backend writes a condition on an
+alias as the same condition on each member field from the schema's GroupedFields: an OR for a value any member may
+match, and for null, an empty string and exists: false an AND, which is what UDM search gives the alias (#55, U2, U3
+and T2). The default format keeps the bare alias, which UDM search accepts (U1).
+
+The expected text is built from those rules (the helpers below), not copied from the backend's output.
+"""
+
+import copy
+import itertools
+
+import pytest
+
+from sigma.backends.secops import SecOpsBackend
+from sigma.collection import SigmaCollection
+from sigma.exceptions import SigmaFeatureNotSupportedByBackendError
+from sigma.pipelines.secops import secops_udm_pipeline
+from sigma.processing.pipeline import ProcessingItem, ProcessingPipeline
+from sigma.processing.transformations import QueryExpressionPlaceholderTransformation
+from sigma.rule import SigmaRule
+from tests.query_oracle import Event, disagreements, has_or_outside_parentheses, query_line
+
+RULE = """
+title: Alias
+logsource:
+    product: nosuchproduct
+detection:
+    sel:
+        {sel}
+    other:
+        principal.hostname: h
+    condition: {condition}
+"""
+
+# The members of namespace in the bundled schema, in its order, with the event variable.
+MEMBERS = ("$event1.principal.namespace", "$event1.src.namespace", "$event1.target.namespace")
+OTHER = '$event1.principal.hostname = "h" nocase'
+
+
+def _rule_text(events_line: str) -> str:
+    return (
+        'rule sigma_alias {\n  meta:\n    rule_name = "Alias"\n\n  events:\n'
+        f"    {events_line}\n\n  condition:\n    $event1\n}}"
+    )
+
+
+def _yara_l(sel: str, condition: str = "sel") -> str:
+    collection = SigmaCollection.from_yaml(RULE.format(sel=sel, condition=condition))
+    queries = SecOpsBackend(secops_udm_pipeline()).convert(collection, "yara_l")
+    assert len(queries) == 1
+    return queries[0]
+
+
+def _each(text: str, members: tuple[str, ...] = MEMBERS) -> list[str]:
+    return [text.format(m=member) for member in members]
+
+
+def _any(text: str) -> str:
+    """Positive, any member matches: the member conditions joined with OR, in parentheses."""
+    return "(" + " OR ".join(_each(text)) + ")"
+
+
+def _none(text: str) -> str:
+    """Negated: no member matches, the opposite member conditions joined with AND, without parentheses."""
+    return " AND ".join(_each(text))
+
+
+def _every(text: str) -> str:
+    return "(" + " AND ".join(_each(text)) + ")"
+
+
+def _some(text: str) -> str:
+    return "(" + " OR ".join(_each(text)) + ")"
+
+
+# For each shape: the sel body, then the text for sel and for not sel.
+SHAPES: dict[str, tuple[str, str, str]] = {
+    "string": ("namespace: abc", _any('{m} = "abc" nocase'), _none('{m} != "abc" nocase')),
+    "cased": ("namespace|cased: Abc", _any('{m} = "Abc"'), _none('{m} != "Abc"')),
+    "contains": ("namespace|contains: abc", _any("{m} = /abc/ nocase"), _none("{m} != /abc/ nocase")),
+    "re": ("namespace|re: 'a.c'", _any("{m} = /a.c/"), _none("{m} != /a.c/")),
+    "number": ("namespace: 5", _any('{m} = "5" nocase'), _none('{m} != "5" nocase')),
+    "cidr": (
+        "namespace|cidr: 10.0.0.0/8",
+        _any('net.ip_in_range_cidr({m}, "10.0.0.0/8")'),
+        _none('(NOT net.ip_in_range_cidr({m}, "10.0.0.0/8"))'),
+    ),
+    "null": ("namespace: null", _every('{m} = ""'), _some('{m} != ""')),
+    "empty": ("namespace: ''", _every('{m} = "" nocase'), _some('{m} != "" nocase')),
+    "exists true": ("namespace|exists: true", _any('{m} != ""'), _none('{m} = ""')),
+    "exists false": ("namespace|exists: false", _every('{m} = ""'), _some('{m} != ""')),
+    "list": (
+        "namespace|contains: [a, b]",
+        _any("{m} = /a|b/ nocase"),
+        " AND ".join(_each("({m} != /a/ nocase AND {m} != /b/ nocase)")),
+    ),
+    "all": (
+        "namespace|contains|all: [a, b]",
+        _any("{m} = /a/ nocase") + " AND " + _any("{m} = /b/ nocase"),
+        "(" + _none("{m} != /a/ nocase") + ") OR (" + _none("{m} != /b/ nocase") + ")",
+    ),
+    "windash": (
+        "namespace|windash: '-a'",
+        " OR ".join(_any('{m} = "' + dash + 'a" nocase') for dash in "-/\u2013\u2014\u2015"),
+        " AND ".join(_none('{m} != "' + dash + 'a" nocase') for dash in "-/\u2013\u2014\u2015"),
+    ),
+}
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+def test_each_shape_alone(shape: str):
+    sel, positive, negated = SHAPES[shape]
+    # The events: line is put in parentheses only where it has an OR outside them (#102), never twice.
+    assert _yara_l(sel) == _rule_text(query_line(positive))
+    assert _yara_l(sel, "not sel") == _rule_text(query_line(negated))
+
+
+def _in_and(text: str, shape: str) -> str:
+    # In an AND, a text with an OR outside parentheses gets them, except a positive expansion, which is written as an
+    # OR without parentheses of its own wherever it is (#16, a known limit).
+    return f"({text})" if has_or_outside_parentheses(text) and shape != "windash" else text
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+def test_each_shape_in_and_and_or(shape: str):
+    sel, positive, negated = SHAPES[shape]
+    assert _yara_l(sel, "sel and other") == _rule_text(query_line(f"{_in_and(positive, shape)} AND {OTHER}"))
+    assert _yara_l(sel, "not sel and other") == _rule_text(query_line(f"{_in_and(negated, '')} AND {OTHER}"))
+    # In an OR, an AND gets parentheses, and so does every negated condition, even one that has its own.
+    positive_in_or = f"({positive})" if shape == "all" else positive
+    assert _yara_l(sel, "sel or other") == _rule_text(f"({positive_in_or} OR {OTHER})")
+    assert _yara_l(sel, "not sel or other") == _rule_text(f"(({negated}) OR {OTHER})")
+
+
+def test_the_default_format_keeps_the_alias():
+    collection = SigmaCollection.from_yaml(RULE.format(sel="namespace: abc", condition="not sel"))
+    assert SecOpsBackend(secops_udm_pipeline()).convert(collection) == ['namespace != "abc" nocase']
+
+
+def test_hash_in_a_process_creation_rule():
+    rule = """
+title: Alias
+logsource: {category: process_creation, product: windows}
+detection:
+    sel: {Hashes: 'abc'}
+    condition: sel
+"""
+    members = SecOpsBackend.udm_schema["GroupedFields"]["hash"]
+    assert len(members) == 13
+    line = "(" + " OR ".join(f'$event1.{member} = "abc" nocase' for member in members) + ")"
+    assert SecOpsBackend(secops_udm_pipeline()).convert(SigmaCollection.from_yaml(rule), "yara_l") == [
+        'rule sigma_alias {\n  meta:\n    rule_name = "Alias"\n\n  events:\n'
+        '    $event1.metadata.event_type = "PROCESS_LAUNCH"\n'
+        f"    {line}\n\n  condition:\n    $event1\n}}"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("sel", "message"),
+    [
+        (
+            "namespace|gt: 5",
+            "A comparison (|gt) can't be used on the string field 'namespace': SecOps compares a string field only "
+            "as text, not by size",
+        ),
+        (
+            "namespace: 9007199254740993",
+            "Value '9007199254740992.0' can't be used on the string field 'namespace': the number is too large for "
+            "pySigma to hold as a whole number, so it was read as an inexact floating-point number; quote it in "
+            "the rule so its exact digits are used",
+        ),
+    ],
+)
+@pytest.mark.parametrize("output_format", ["default", "yara_l"])
+def test_a_rejected_value_names_the_alias_in_both_formats(sel: str, message: str, output_format: str):
+    collection = SigmaCollection.from_yaml(RULE.format(sel=sel, condition="sel"))
+    with pytest.raises(SigmaFeatureNotSupportedByBackendError) as error:
+        SecOpsBackend(secops_udm_pipeline()).convert(collection, output_format)
+    assert str(error.value) == message
+
+
+class _MixedBackend(SecOpsBackend):
+    """A schema whose alias namespace has a string member and a numeric one, as no alias in the bundled one has."""
+
+    udm_schema = copy.deepcopy(SecOpsBackend.udm_schema)
+    udm_schema["GroupedFields"]["namespace"] = ["principal.namespace", "target.port"]
+
+
+def _mixed(sel: str, condition: str = "sel") -> str:
+    collection = SigmaCollection.from_yaml(RULE.format(sel=sel, condition=condition))
+    return _MixedBackend(secops_udm_pipeline()).convert(collection, "yara_l")[0]
+
+
+@pytest.mark.parametrize(
+    ("sel", "condition", "line"),
+    [
+        ("namespace: 80", "sel", '($event1.principal.namespace = "80" nocase OR $event1.target.port = 80)'),
+        ("namespace: 80", "not sel", '$event1.principal.namespace != "80" nocase AND $event1.target.port != 80'),
+        ("namespace: null", "sel", '($event1.principal.namespace = "" AND $event1.target.port = 0)'),
+        # A list isn't written as one regular expression per member, which a numeric member can't take: each value
+        # is written by itself, each member through its own writer.
+        (
+            "namespace: [80, 443]",
+            "sel",
+            '(($event1.principal.namespace = "80" nocase OR $event1.target.port = 80) OR '
+            '($event1.principal.namespace = "443" nocase OR $event1.target.port = 443))',
+        ),
+        (
+            "namespace: [80, 443]",
+            "not sel",
+            '$event1.principal.namespace != "80" nocase AND $event1.target.port != 80 AND '
+            '$event1.principal.namespace != "443" nocase AND $event1.target.port != 443',
+        ),
+    ],
+)
+def test_each_member_gets_its_own_writer(sel: str, condition: str, line: str):
+    assert _mixed(sel, condition) == _rule_text(line)
+
+
+# Sample values for the three members: each value, a near miss and an empty value, so events where the members
+# differ tell an OR from an AND.
+MEMBER_VALUES = ["abc", "Abc", "xabcx", "a", "", "10.1.1.1"]
+NAMESPACE = {"namespace": tuple(member.removeprefix("$event1.") for member in MEMBERS)}
+EVENTS: list[Event] = [
+    {**dict(zip(NAMESPACE["namespace"], combo, strict=True)), "principal.hostname": host}
+    for combo in itertools.product(MEMBER_VALUES, repeat=3)
+    for host in ("h", "x")
+]
+
+ORACLE_SHAPES = {
+    "string": "namespace: abc",
+    "cased": "namespace|cased: Abc",
+    "contains": "namespace|contains: abc",
+    "re": "namespace|re: '^a.c$'",
+    "null": "namespace: null",
+    "empty": "namespace: ''",
+    "exists true": "namespace|exists: true",
+    "exists false": "namespace|exists: false",
+    "list": "namespace|contains: [bc, x]",
+    "all": "namespace|contains|all: [a, c]",
+}
+
+
+@pytest.mark.parametrize(
+    "condition", ["sel", "not sel", "sel and other", "not sel and other", "sel or other", "not sel or other"]
+)
+@pytest.mark.parametrize("shape", ORACLE_SHAPES)
+def test_the_events_line_matches_the_rule_on_events_whose_members_differ(shape: str, condition: str):
+    collection = SigmaCollection.from_yaml(RULE.format(sel=ORACLE_SHAPES[shape], condition=condition))
+    rule_text = SecOpsBackend(secops_udm_pipeline()).convert(collection, "yara_l")[0]
+    line = rule_text.split("\n  events:\n    ")[1].split("\n\n  condition:")[0]
+    rule = collection.rules[0]
+    assert isinstance(rule, SigmaRule)
+    tree = rule.detection.parsed_condition[0].parsed
+    assert list(disagreements(tree, line, EVENTS, NAMESPACE)) == []
+
+
+FIELD_EXPRESSION = ProcessingPipeline(
+    [ProcessingItem(QueryExpressionPlaceholderTransformation(expression="{field} = %{id}"))]
+)
+
+
+def test_a_query_expression_is_written_for_each_member_and_cant_be_negated():
+    rule = RULE.format(sel="namespace|expand: '%admins%'", condition="{condition}")
+    collection = SigmaCollection.from_yaml(rule.format(condition="sel"))
+    backend = SecOpsBackend(secops_udm_pipeline() + FIELD_EXPRESSION)
+    assert backend.convert(collection, "yara_l") == [
+        _rule_text("(" + " OR ".join(f"({member} = %admins)" for member in MEMBERS) + ")")
+    ]
+    with pytest.raises(SigmaFeatureNotSupportedByBackendError) as error:
+        backend.convert(SigmaCollection.from_yaml(rule.format(condition="not sel")), "yara_l")
+    assert str(error.value) == "A negated SigmaQueryExpression condition isn't supported by the SecOps backend"

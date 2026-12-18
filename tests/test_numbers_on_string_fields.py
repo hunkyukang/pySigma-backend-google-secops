@@ -64,6 +64,19 @@ _FIELD_NAMES = re.compile(
 )
 
 
+def _process_id_texts(text: str, output_format: str) -> tuple[str, str]:
+    """The positive and negated text for process_id compared with text, quoted and with nocase.
+
+    In YARA-L the grouped alias is written as its member fields (#145): any member for the positive text, none for
+    the negated one.
+    """
+    if output_format == "default":
+        return f'{PROCESS_ID} = "{text}" nocase', f'{PROCESS_ID} != "{text}" nocase'
+    members = [f"$event1.{member}" for member in SecOpsBackend.udm_schema["GroupedFields"][PROCESS_ID]]
+    positive = "(" + " OR ".join(f'{member} = "{text}" nocase' for member in members) + ")"
+    return positive, " AND ".join(f'{member} != "{text}" nocase' for member in members)
+
+
 def _expected(query: str, output_format: str) -> str:
     if output_format == "default":
         return f'metadata.event_type = "NETWORK_CONNECTION" AND {query_line(query)}'
@@ -142,6 +155,8 @@ WRITTEN: dict[str, tuple[str, tuple[str, str]]] = {
 @pytest.mark.parametrize("row", WRITTEN)
 def test_number_on_a_string_field_is_written_as_a_quoted_string(row: str, condition: str, output_format: str) -> None:
     sel, (positive, negated) = WRITTEN[row]
+    if row == "grouped field":
+        positive, negated = _process_id_texts("4", output_format)
     expected = _expected(_under(condition, positive, negated), output_format)
     assert _convert(sel, condition, output_format) == expected
 

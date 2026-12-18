@@ -112,6 +112,31 @@ by AttackIQ as `pysigma-backend-secops`.
   formats, including inside a value list. `noun` is the schema's internal name for the fields that `principal`,
   `target`, `src` and the other nouns share. It isn't a UDM field, and a `fields` entry such as `noun.hostname` gets no
   YARA-L `outcome:` line ([#146](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/146)).
+- In YARA-L, a grouped field (`domain`, `email`, `file_path`, `hash`, `hostname`, `ip`, `namespace`, `process_id`,
+  `user`) is written as its member fields, because a rule has no field for the alias: `$event1.hash` doesn't compile
+  ([#145](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/145)). A condition matches when any
+  member matches, joined with OR; a negated one is an AND of the negated member conditions; `null`, `''` and
+  `|exists: false` need every member empty, as UDM search treats the alias. A value list is written once per member.
+  The `default` format keeps the alias, which UDM search accepts. See
+  [Grouped fields](https://github.com/seanthegeek/pySigma-backend-google-secops/blob/main/docs/grouped-fields.md).
+- `grouped.<alias>` (for example `grouped.hash` in a rule's detection or `fields`) is read as the grouped field
+  `<alias>` in both formats, because SecOps accepts `grouped.hash` but finds no events with it
+  ([#148](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/148)). `grouped.namespace` is rejected
+  as an unknown UDM field.
+- Hash values ([#110](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/110)): the prefixes
+  `MD5=`, `SHA1=`, `SHA256=` and `IMPHASH=` (any case) are removed, as `ALGO|` already was, keeping wildcards and
+  `|cased` ([#15](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/15)). An IMPHASH value is
+  searched for in `target.process.file.file_metadata.pe.import_hash`, where Google's WINDOWS_SYSMON parser puts the
+  import hash, in both formats. Any other `ALGO=` prefix, and a value with nothing after its prefix, raise
+  `SigmaFeatureNotSupportedByBackendError`. In YARA-L a hash is compared only with the members for its algorithm
+  (from its prefix, or from its length when it is 32, 40 or 64 hex digits without wildcards), and with all 13
+  members otherwise. A `|re` pattern on a hash field is kept as a regular expression
+  ([#87](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/87)), and a number, `null` or
+  `|exists` converts instead of crashing
+  ([#95](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/95)).
+- A YARA-L rule longer than 1,000,000 characters, the most SecOps accepts in one rule, raises
+  `SigmaFeatureNotSupportedByBackendError` instead of producing a rule SecOps rejects. See
+  [Limitations](https://github.com/seanthegeek/pySigma-backend-google-secops/blob/main/docs/limitations.md).
 - `not` was dropped, or applied to the wrong part of a condition, in many rule shapes, so the query matched events
   the rule excludes. 1.0.0 did the same
   ([#30](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/30),

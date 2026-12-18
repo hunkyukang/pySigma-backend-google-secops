@@ -93,7 +93,8 @@ writes every condition as `field <operator> <number>`, never quoted, never a reg
 A number on a **string** field is the other way round: SecOps has no number to compare it with, so the backend writes
 the number's digits as a quoted string with `nocase`, the same as those digits quoted in the rule
 ([#84](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/84)). That covers a grouped field such as
-`process_id` (Sigma's `ProcessId`), whose members are all strings.
+`process_id` (Sigma's `ProcessId`), whose members are all strings. In YARA-L a grouped field is written as each of its
+members, so the quoted number is compared with each member (see [Grouped fields](grouped-fields.md)).
 
 | Rule | Query (`prepend_metadata=False`) |
 | --- | --- |

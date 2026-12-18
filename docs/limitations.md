@@ -12,3 +12,13 @@ around them.
   same way hasn't been checked. Google's
   [UDM search page](https://docs.cloud.google.com/chronicle/docs/investigation/udm-search) describes searching
   directly on the paths of some enriched fields, such as geolocation, but doesn't cover aliased values.
+- **A YARA-L rule can be at most 1,000,000 characters long.** A SecOps tenant rejected a longer rule with
+  "compilation error parsing human rule: provided string is too long: 2908030, max rule characters: 1000000"
+  ([#55](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/55)). Google's
+  [service limits page](https://docs.cloud.google.com/chronicle/docs/reference/service-limits) doesn't list this
+  limit; for a retrohunt it says "The combined text size of all rules must not exceed 1 MB." The backend rejects a
+  longer YARA-L rule with an error, so sigma-cli's `-s` option skips it. The longest rules come from long value lists
+  and from [grouped fields](grouped-fields.md), which YARA-L writes as each of their members; writing a long list as
+  a data table lookup instead is
+  [#155](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/155). UDM search has no known limit, so
+  the default format has no check.

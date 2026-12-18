@@ -139,6 +139,10 @@ outside them:
   it.
 - The `default` format follows the same rule for the query after the `metadata.event_type` prefix.
 
+In the query, a grouped field such as `hash` or `user` is written as each of its member fields, because a YARA-L rule
+has no field for it (see [Grouped fields](grouped-fields.md)). A rule longer than 1,000,000 characters, which SecOps
+rejects, is an error (see [Google SecOps limitations](limitations.md)).
+
 The sections come in this order: `meta:`, `events:`, `outcome:` and `condition:`, with a blank line between them.
 `outcome:` is left out when it would have no lines, and it is only written in YARA-L; the `default` format has no
 equivalent. Google's [outcome section page](https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax)
@@ -171,7 +175,8 @@ Some fields are left out of `outcome:` and appear only in the `meta:` `fields` l
 
 - an unmapped field: a name that isn't a UDM field after mapping, such as a Sigma field with no mapping for the
   rule's log source;
-- a grouped name such as `hostname`, `ip` or `hash` (`Hashes` maps to `hash`);
+- a grouped name such as `hostname`, `ip` or `hash` (`Hashes` maps to `hash`), also when the rule writes it as
+  `grouped.hash` (see [Grouped fields](grouped-fields.md));
 - a bool field, which holds true or false, such as `network.is_proxy`;
 - a message field, which holds other fields, such as `principal.process`;
 - a field of any other type, such as a timestamp;
@@ -223,9 +228,11 @@ The backend provides the following processing pipeline in `sigma.pipelines.secop
 This pipeline performs the following transformations:
 
 1. Determines the event types and field mappings from the rule's log source, and for some Windows logs its EventIDs (see [Event types](event-types.md))
-2. Maps Sigma field names to their UDM equivalents
+2. Maps Sigma field names to their UDM equivalents, and treats `grouped.<name>` as the grouped field `<name>` (see
+   [Grouped fields](grouped-fields.md))
 3. Validates mapped fields against the UDM schema
-4. Applies necessary transformations for UDM compatibility
+4. Applies necessary transformations for UDM compatibility, such as removing the algorithm prefix from hash values
+   (see [Field values](field-values.md#hashes))
 5. Prepends `metadata.event_type = <event_type> AND` to the query if `prepend_metadata` is `True` and an event type
    applies (several event types are joined with `OR` in parentheses, and the query keeps its parentheses unless the
    backend has checked that it has no `OR` outside parentheses; a query expression, or any text the backend didn't

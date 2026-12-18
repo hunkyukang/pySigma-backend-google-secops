@@ -116,3 +116,36 @@ Unverified, until a SecOps tenant confirms them
 - What the field holds for `AppContainer`.
 - Whether event 4688 events ever fill `integrity_level_rid`.
 - Whether `integrity_level_rid = 0` finds events that have no level. Only `target.port` was checked on a tenant.
+
+## Hashes
+
+Sigma rules write Sysmon's `Hashes` values as `ALGO=value` (`MD5=09D2...`, `IMPHASH=AAAA`), and some as `ALGO|value`.
+UDM keeps each digest alone in a field for its algorithm, so the pipeline removes the prefix from the values of every
+field mapped to the grouped field `hash` (`Hashes`, `md5`, `sha1`, `sha256`, `sha512`, `imphash`, and `hash` or
+`grouped.hash` written directly) ([#110](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/110)):
+
+| Rule | Query (`prepend_metadata=False`) |
+| --- | --- |
+| `Hashes: 'MD5=0123abcd'` | `hash = "0123abcd" nocase` |
+| `Hashes\|contains: 'SHA256=0123abcd'` | `hash = /0123abcd/ nocase` |
+| `Hashes: 'MD5\|0123abcd'` | `hash = "0123abcd" nocase` |
+| `Hashes: 'IMPHASH=0123abcd'` | `target.process.file.file_metadata.pe.import_hash = "0123abcd" nocase` |
+| `Hashes: ['MD5=aa', 'IMPHASH=bb']` | `(hash = "aa" nocase OR target.process.file.file_metadata.pe.import_hash = "bb" nocase)` |
+
+- `MD5=`, `SHA1=`, `SHA256=` and `IMPHASH=`, in any case, are removed, and the wildcards that `|contains`,
+  `|startswith` and `|endswith` add are kept. Any other `ALGO=` prefix, such as `SHA512=`, is an error that names
+  the algorithm, because UDM has no field for that digest. So is a value with nothing after its prefix.
+- `ALGO|value` keeps the part after the last `|`, whatever the text before it.
+- An `IMPHASH` value goes to `target.process.file.file_metadata.pe.import_hash`, because Google's
+  [WINDOWS_SYSMON parser page](https://docs.cloud.google.com/chronicle/docs/ingestion/default-parsers/windows-sysmon)
+  says "IMPHASH extracted field is mapped to the target.process.file.file_metadata.pe.import_hash UDM field", and the
+  grouped field `hash` has no import hash member. That isn't checked on a tenant yet
+  ([#55](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/55)). A list that mixes import hashes
+  with other hashes becomes two conditions joined with `OR` (with `|all`, joined with `AND`; negated, the other way
+  round).
+- A regular expression (`|re`), a number, `null` and `|exists` are left as they are.
+
+In YARA-L, the prefix also chooses the members of `hash` the value is compared with: `MD5=` the four `md5` fields,
+`SHA1=` the four `sha1` fields and `SHA256=` the five `sha256` fields. A value without a prefix of only hexadecimal
+digits and no wildcards is told by its length: 32 for MD5, 40 for SHA1 and 64 for SHA256. Any other value is compared
+with all 13 members. See [Grouped fields](grouped-fields.md).

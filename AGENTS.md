@@ -177,9 +177,18 @@ npx -y markdownlint-cli@0.45.0 --disable MD013 -- *.md docs
     `(m1 != "" OR m2 != "")`, which is what UDM search gives the alias (U2, U3, T2). A query expression is
     `((t1) OR (t2))` and still can't be negated. `_list_written` is the one place a value list is written: on an
     alias in YARA-L each member gets its own list, joined with OR, and negated each member's negated list joined with
-    AND. `decide_convert_condition_as_in_expression` keeps a list off the list writers when any member has a typed
-    writer. None of these texts has an OR outside parentheses. A negated every-form inside an OR gets a second pair
-    of parentheses from `_or_written`, as a negated `_AllOf` does.
+    AND. On an alias in YARA-L, `decide_convert_condition_as_in_expression` (the one place that decides) keeps a
+    list off the list writers, so each value is written by itself through `_field_written`, in two cases: a member
+    has a kind in `_TYPED_WRITERS`, or `_alias_list_value_written_alone` picks a value. It decides from the value's
+    parts and never runs a pattern: a wildcard value with no text and no `?` (`'*'`, `|contains: ''`), whose part of
+    the list's regular expression matches the empty string; the empty value (T2); and a value without wildcards that
+    contains a character in `_LIST_UNESCAPED_SPECIAL_CHARS` (`.+^$[](){}|`), which `convert_value_for_in_expression`
+    leaves unescaped (#28). An empty-matching value would make the alternation match every value and, after hash
+    routing, could leave a member an empty pattern; by itself each value keeps its own form. If any value in an alias
+    list must be written by itself, the whole list is written value by value; otherwise each member gets one list.
+    Elsewhere it also keeps a list off them for a timestamp part and for a field with a typed writer. None of these
+    texts has an OR outside parentheses. A negated every-form inside an OR gets a second pair of parentheses from
+    `_or_written`, as a negated `_AllOf` does.
   - Hash routing (#110): on the alias `hash`, `_member_fields` sends a value only to the members for its algorithm
     (`_hash_value_algorithm`): the one the pipeline recorded (`hash_algorithm` in `hashes.py`), or for a string of
     only hex digits without wildcards, the one its length gives (32 MD5, 40 SHA1, 64 SHA256). Members are matched by
@@ -818,7 +827,8 @@ These rules come from bugs that reviews found in this package.
 
 ### Limits and guards worth knowing
 
-- **No size limits or timeouts:** the package has no limits on rule size or conversion time.
+- **No size limits or timeouts:** the package has no limits on rule size or conversion time, apart from rejecting a
+  finished YARA-L rule longer than `MAX_RULE_CHARACTERS`, the length SecOps accepts.
 - **Regular expressions:** pySigma 2.x compiles every rule regex with the RE2 engine by default (`SigmaPolicy`),
   which rejects syntax RE2 doesn't support, such as lookarounds and backreferences. RE2 doesn't reject patterns that
   would backtrack heavily in other engines; those pass through to the query unchanged. The one place this package

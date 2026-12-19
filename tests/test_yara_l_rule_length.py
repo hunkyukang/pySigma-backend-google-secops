@@ -81,6 +81,8 @@ def test_the_limit_counts_characters_not_bytes():
 
 
 def test_a_rule_over_the_limit_names_the_rule_file(tmp_path: Path):
+    # The backend passes the rule's location, which holds only the file. pySigma 2.5.0 fills in the same file for an
+    # error raised without one, so this test passes either way; it guards against an error that names no file.
     path = tmp_path / "rule.yml"
     path.write_text(RULE.format(value="a" * (MAX_RULE_CHARACTERS + 1 - FRAME)), encoding="utf-8")
     with pytest.raises(SigmaFeatureNotSupportedByBackendError) as error:

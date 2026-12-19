@@ -97,7 +97,8 @@ def test_grouped_name_in_fields_gets_no_outcome_line_without_the_secops_pipeline
 
 def test_only_names_that_are_also_grouped_aliases_are_renamed():
     # A name the schema lists under grouped but not in GroupedFields isn't an alias the backend knows, so it isn't
-    # renamed: the bundled schema has none, so a schema of the test's own is used.
+    # renamed. The bundled schema has no such name and the backend can't be given another schema for the pipeline,
+    # so no converted query can show this; the mapping is what the pipeline step applies.
     schema = {"TopLevelFields": {"grouped": {"hash": {}, "extra": {}}}, "GroupedFields": {"hash": [], "namespace": []}}
     assert GroupedAliasFieldNameTransformation(schema).mapping == {"grouped.hash": "hash"}
 

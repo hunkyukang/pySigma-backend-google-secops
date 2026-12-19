@@ -197,3 +197,49 @@ def test_a_list_with_an_empty_string_is_written_value_by_value(condition: str):
     ]
     tree = rule.detection.parsed_condition[0].parsed
     assert list(disagreements(tree, _events_line(rule_text), events, {"hash": members})) == []
+
+
+ANY_VALUE = (_any(None, "= /^/ nocase"), _none(None, "!= /^/ nocase"))
+QUOTED_ABC = '"abc" nocase'
+IMPORT_BB = (f"{IMPORT_HASH} = /bb/ nocase", f"{IMPORT_HASH} != /bb/ nocase")
+
+
+@pytest.mark.parametrize(
+    ("sel", "positive", "negated"),
+    [
+        (
+            "hash: ['*', 'MD5=abc']",
+            f"({ANY_VALUE[0]} OR {_any('md5', '= ' + QUOTED_ABC)})",
+            f"{ANY_VALUE[1]} AND {_none('md5', '!= ' + QUOTED_ABC)}",
+        ),
+        (
+            "hash|contains: ['', 'MD5=abc']",
+            f"({ANY_VALUE[0]} OR {_any('md5', '= /abc/ nocase')})",
+            f"{ANY_VALUE[1]} AND {_none('md5', '!= /abc/ nocase')}",
+        ),
+        (
+            "Hashes|contains: ['MD5=aa', 'IMPHASH=bb', '']",
+            f"(({_any('md5', '= /aa/ nocase')} OR {ANY_VALUE[0]}) OR {IMPORT_BB[0]})",
+            f"{_none('md5', '!= /aa/ nocase')} AND {ANY_VALUE[1]} AND {IMPORT_BB[1]}",
+        ),
+    ],
+)
+def test_a_value_that_can_match_an_empty_string_keeps_the_list_off_the_members(sel: str, positive: str, negated: str):
+    # '*' and |contains: '' match any value. In one list per member, routing would leave the members of the other
+    # algorithms with only that value, an empty regular expression; written value by value, it goes to all 13.
+    members = (*HASH_MEMBERS, IMPORT_HASH.removeprefix("$event1."))
+    empty: Event = dict.fromkeys(members, "")
+    events: list[Event] = [
+        empty,
+        {**empty, "target.file.md5": "xabcx"},
+        {**empty, "target.file.sha1": "aa"},
+        {**empty, IMPORT_HASH.removeprefix("$event1."): "bb"},
+    ]
+    for condition, line in (("sel", positive), ("not sel", negated)):
+        collection = SigmaCollection.from_yaml(RULE.format(sel=sel, condition=condition))
+        rule_text = SecOpsBackend(secops_udm_pipeline()).convert(collection, "yara_l")[0]
+        assert rule_text == _rule_text(line)
+        rule = collection.rules[0]
+        assert isinstance(rule, SigmaRule)
+        tree = rule.detection.parsed_condition[0].parsed
+        assert list(disagreements(tree, _events_line(rule_text), events, {"hash": tuple(HASH_MEMBERS)})) == []

@@ -17,11 +17,12 @@ import pytest
 
 from sigma.backends.secops import SecOpsBackend
 from sigma.collection import SigmaCollection
-from sigma.exceptions import SigmaFeatureNotSupportedByBackendError
+from sigma.exceptions import SigmaFeatureNotSupportedByBackendError, SigmaPlaceholderError
 from sigma.pipelines.secops import secops_udm_pipeline
 from sigma.processing.pipeline import ProcessingItem, ProcessingPipeline
 from sigma.processing.transformations import QueryExpressionPlaceholderTransformation
 from sigma.rule import SigmaRule
+from sigma.types import SigmaString, SpecialChars
 from tests.query_oracle import Event, disagreements, has_or_outside_parentheses, query_line
 
 RULE = """
@@ -243,6 +244,9 @@ ORACLE_SHAPES = {
     "list": "namespace|contains: [bc, x]",
     "all": "namespace|contains|all: [a, c]",
     "list with empty": "namespace: [abc, '']",
+    "list with star": "namespace: ['*', abc]",
+    "list with contains empty": "namespace|contains: ['', bc]",
+    "re list matching empty": "namespace|re: ['^a*$', x]",
 }
 
 
@@ -277,14 +281,85 @@ def test_a_query_expression_is_written_for_each_member_and_cant_be_negated():
     assert str(error.value) == "A negated SigmaQueryExpression condition isn't supported by the SecOps backend"
 
 
-def test_a_list_with_an_empty_string_is_written_value_by_value():
-    # An empty string means no member is set, which a list written once per member can't say: negated, it would
-    # need every member set. So each value is written by itself, and the empty one has the meaning above.
-    sel = "namespace: [abc, '']"
-    positive = "(" + _any('{m} = "abc" nocase') + " OR " + _every('{m} = "" nocase') + ")"
-    negated = _none('{m} != "abc" nocase') + " AND " + _some('{m} != "" nocase')
-    assert _yara_l(sel) == _rule_text(positive)
-    assert _yara_l(sel, "not sel") == _rule_text(negated)
+# Each value by itself, positive and negated (the single-value forms in SHAPES).
+EMPTY = (_every('{m} = "" nocase'), _some('{m} != "" nocase'))
+ANYTHING = (_any("{m} = /^/ nocase"), _none("{m} != /^/ nocase"))
+EXACT_ABC = (_any('{m} = "abc" nocase'), _none('{m} != "abc" nocase'))
+
+
+@pytest.mark.parametrize(
+    ("sel", "parts"),
+    [
+        ("namespace: ['', abc]", [EMPTY, EXACT_ABC]),
+        ("namespace: ['*', abc]", [ANYTHING, EXACT_ABC]),
+        ("namespace: ['**', abc]", [ANYTHING, EXACT_ABC]),
+        ("namespace|contains: ['', bc]", [ANYTHING, (_any("{m} = /bc/ nocase"), _none("{m} != /bc/ nocase"))]),
+        ("namespace: [abc, '']", [EXACT_ABC, EMPTY]),
+        # A |re list is never a value list (pySigma builds them only from strings and numbers), so a pattern that
+        # matches the empty string is written by itself too.
+        (
+            "namespace|re: ['a*', x]",
+            [(_any("{m} = /a*/"), _none("{m} != /a*/")), (_any("{m} = /x/"), _none("{m} != /x/"))],
+        ),
+    ],
+)
+def test_a_list_with_a_value_that_can_match_an_empty_string_is_written_value_by_value(
+    sel: str, parts: list[tuple[str, str]]
+):
+    # In one regular expression, a value whose pattern matches the empty string ('' and '*' give an empty one)
+    # would match every value. So each value is written by itself, in its own form.
+    assert _yara_l(sel) == _rule_text("(" + " OR ".join(positive for positive, _ in parts) + ")")
+    assert _yara_l(sel, "not sel") == _rule_text(" AND ".join(negated for _, negated in parts))
+
+
+# The regular expression characters a value without wildcards keeps as they are in a list's pattern (#28).
+UNESCAPED_IN_A_LIST = ".+^$[](){}|"
+
+
+@pytest.mark.parametrize("character", UNESCAPED_IN_A_LIST)
+def test_a_list_value_with_a_regex_character_is_written_value_by_value(character: str):
+    # In the list's pattern the character keeps its meaning ("a|b" or "a{0}b" would match other text, "a(b" isn't a
+    # pattern at all), so the value is written by itself, as a quoted string that means only its own text.
+    value = "a" + character + "b"
+    quoted = '"' + value.replace("{", "{{").replace("}", "}}") + '" nocase'
+    sel = 'namespace: ["' + value + '", abc]'
+    assert _yara_l(sel) == _rule_text("(" + _any("{m} = " + quoted) + " OR " + EXACT_ABC[0] + ")")
+    assert _yara_l(sel, "not sel") == _rule_text(_none("{m} != " + quoted) + " AND " + EXACT_ABC[1])
+
+
+def test_list_values_that_match_only_their_own_text_stay_one_list():
+    # Literal "*", "?", "\", "/" and '"' are escaped in the list's pattern; a number, a hex digest and a lone
+    # surrogate have no regular expression character. Each matches only its own text, so the list stays one list.
+    sel = "namespace: ['a\\*b', 'c\\?d', 'e\\f', 'g/h', 'i\"j', 5, d41d8cd98f00b204e9800998ecf8427e, \"\\ud800\", abc]"
+    pattern = 'a\\*b|c\\?d|e\\\\f|g\\/h|i\\"j|5|d41d8cd98f00b204e9800998ecf8427e|\ud800|abc'
+    assert _yara_l(sel) == _rule_text(_any("{m} = /" + pattern + "/ nocase"))
+    assert _yara_l(sel, "not sel") == _rule_text(
+        " AND ".join(_each("(" + " AND ".join("{m} != /" + part + "/ nocase" for part in pattern.split("|")) + ")"))
+    )
+
+
+def test_a_list_value_with_an_unreplaced_placeholder_gets_pysigmas_error():
+    # The value is written by itself, where its writer raises the error pySigma's own writers raise.
+    with pytest.raises(SigmaPlaceholderError) as error:
+        _yara_l("namespace|expand: ['%foo%', abc]")
+    assert str(error.value) == "Attempt to convert unhandled placeholder 'foo' into query."
+
+
+def test_a_list_whose_values_cant_match_an_empty_string_stays_one_list():
+    # '?*' needs at least one character: its part of the list's regular expression is ".", which an empty string
+    # doesn't match.
+    assert _yara_l("namespace: ['?*', abc]") == _rule_text(_any("{m} = /.|abc/ nocase"))
+
+
+def test_an_empty_text_part_beside_a_wildcard_is_not_text():
+    # A hand-built value whose parts are an empty string and "*" (pySigma's own concatenation drops the empty part).
+    # The empty part is no text, so the value matches the empty string and is written by itself.
+    value = SigmaString("")
+    value.s = ["", SpecialChars.WILDCARD_MULTI]
+    assert SecOpsBackend._alias_list_value_written_alone(value) is True
+    # Real text next to the wildcard can't match the empty string, so the value stays in the list.
+    value.s = ["a", SpecialChars.WILDCARD_MULTI]
+    assert SecOpsBackend._alias_list_value_written_alone(value) is False
 
 
 USER_MEMBERS = tuple(f"$event1.{member}" for member in SecOpsBackend.udm_schema["GroupedFields"]["user"])
@@ -336,7 +411,9 @@ def test_a_bad_event_variable_on_an_alias_list_is_reported_as_written():
 
 
 def test_a_value_a_member_rejects_names_the_rule_file(tmp_path: Path):
-    # The alias takes the string, and the numeric member target.port rejects it.
+    # The alias takes the string, and the numeric member target.port rejects it. A detection item's location holds
+    # only the file, and pySigma 2.5.0 fills in the same file for an error raised without one, so this passes with or
+    # without the member condition's copy of the location; it guards against an error that names no file.
     path = tmp_path / "rule.yml"
     path.write_text(RULE.format(sel="namespace: abc", condition="sel"), encoding="utf-8")
     with pytest.raises(SigmaFeatureNotSupportedByBackendError) as error:

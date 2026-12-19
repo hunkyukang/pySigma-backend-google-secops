@@ -58,8 +58,17 @@ it:
 - A value list is written as one list per member, joined with `OR`, so each value matches as it does in the default
   format, with the same limits (see
   [#18](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/18) and
-  [#28](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/28)). A list that holds an empty string
-  is written value by value instead, so the empty string keeps the meaning above.
+  [#28](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/28)). Two kinds of list are written
+  value by value instead, each value in its own form from this list: a list on a grouped field with a member that
+  holds numbers, an enum or true/false, which can't take a regular expression; and a list with a value that the
+  backend writes by itself, decided from the value as written, without running a regular expression:
+  - an empty value, or a wildcard value made only of `*`, such as `''`, `'*'` or `|contains: ''`. In one regular
+    expression such a value would match every value, and on `hash` a member could be left with an empty pattern;
+  - a value without wildcards that contains one of the regular expression characters `.`, `+`, `^`, `$`, `[`, `]`,
+    `(`, `)`, `{`, `}` and `|`, which a list leaves unescaped
+    ([#28](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/28)), such as a domain name.
+
+  A list with no such value stays one regular expression per member, which keeps the rule short.
 - `|all` is an `AND` of the values, each an `OR` of the members.
 - A value the backend rejects on the grouped field is rejected in both formats, with the same error. The error for
   a comparison such as `|gt` names the grouped field; the errors for a field reference and a boolean, which come from

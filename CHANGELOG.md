@@ -117,7 +117,9 @@ by AttackIQ as `pysigma-backend-secops`.
   ([#145](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/145)). A condition matches when any
   member matches, joined with OR; a negated one is an AND of the negated member conditions; `null`, `''` and
   `|exists: false` need every member empty, as UDM search treats the alias. A value list is written once per member.
-  The `default` format keeps the alias, which UDM search accepts. See
+  On those members, a list with a value that is empty, made only of `*`, or without wildcards and containing a
+  regular expression character (`.`, `+`, `^`, `$`, `[`, `]`, `(`, `)`, `{`, `}`, `|`) is written value by value;
+  any other list stays one list per member. The `default` format keeps the alias, which UDM search accepts. See
   [Grouped fields](https://github.com/seanthegeek/pySigma-backend-google-secops/blob/main/docs/grouped-fields.md).
 - `grouped.<alias>` (for example `grouped.hash` in a rule's detection or `fields`) is read as the grouped field
   `<alias>` in both formats, because SecOps accepts `grouped.hash` but finds no events with it
@@ -141,7 +143,7 @@ by AttackIQ as `pysigma-backend-secops`.
   hash field converts; 1.0.0 failed with an `AttributeError`
   ([#95](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/95)).
 - A YARA-L rule longer than 1,000,000 characters, the most SecOps accepts in one rule, raises
-  `SigmaFeatureNotSupportedByBackendError` instead of producing a rule SecOps rejects. See
+  `SigmaFeatureNotSupportedByBackendError`, because SecOps would reject it. See
   [Limitations](https://github.com/seanthegeek/pySigma-backend-google-secops/blob/main/docs/limitations.md).
 - `not` was dropped, or applied to the wrong part of a condition, in many rule shapes, so the query matched events
   the rule excludes. 1.0.0 did the same

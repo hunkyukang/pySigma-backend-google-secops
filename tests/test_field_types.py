@@ -16,7 +16,7 @@ from sigma.pipelines.secops.field_types import (
     value_kind,
     value_type,
 )
-from sigma.pipelines.secops.validators import is_valid_udm_field, is_valid_udm_field_value
+from sigma.pipelines.secops.validators import is_valid_udm_field
 
 
 @pytest.fixture(scope="module")
@@ -302,9 +302,6 @@ def test_noun_is_not_a_field_name(udm_schema):
     assert udm_field_type("noun.hostname", udm_schema) is None
     assert udm_field_type("noun.process.pid", udm_schema) is None
     assert not is_valid_udm_field("noun.hostname", udm_schema)
-    assert is_valid_udm_field_value("principal.hostname", "x", udm_schema)
-    assert not is_valid_udm_field_value("noun.hostname", "x", udm_schema)
-    assert not is_valid_udm_field_value("noun", "x", udm_schema)
 
 
 def test_every_noun_still_has_the_shared_fields(udm_schema):

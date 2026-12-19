@@ -4,8 +4,7 @@ The schema (``udm_field_schema.json``) gives every field a type, such as ``strin
 ``uint64``, ``@enum:network.ip_protocol`` or ``@network`` (a message with fields of its own).
 ``udm_field_type`` walks a dotted field name through the schema and returns that type.
 ``is_valid_udm_field`` in ``validators.py`` uses it too, so field names are checked and typed
-by the same walk. (``is_valid_udm_field_value`` in ``validators.py`` and
-``utils/compare_udm_schemas.py`` still walk the schema themselves.)
+by the same walk. (``utils/compare_udm_schemas.py`` still walks the schema itself.)
 """
 
 import logging

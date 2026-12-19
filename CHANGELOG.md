@@ -98,6 +98,8 @@ by AttackIQ as `pysigma-backend-secops`.
   whatever sigma-cli and other pySigma packages are already installed elsewhere. A page covers installing into an
   existing environment (`docs/installation.md`), including how to undo it
   ([#11](https://github.com/seanthegeek/pySigma-backend-google-secops/pull/11)).
+- `is_valid_udm_field_value` and `check_value_type` in `sigma.pipelines.secops.validators`, which 1.0.0 had and
+  nothing in the package called, are not part of the package. `is_valid_udm_field` remains.
 
 ### Fixed
 

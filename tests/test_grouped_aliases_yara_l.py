@@ -245,6 +245,8 @@ ORACLE_SHAPES = {
     "all": "namespace|contains|all: [a, c]",
     "list with empty": "namespace: [abc, '']",
     "list with star": "namespace: ['*', abc]",
+    "list with regex characters": "namespace: ['a.c', 'a+c', x]",
+    "list of endswith values": "namespace|endswith: [bc, x]",
     "list with contains empty": "namespace|contains: ['', bc]",
     "re list matching empty": "namespace|re: ['^a*$', x]",
 }
@@ -312,30 +314,44 @@ def test_a_list_with_a_value_that_can_match_an_empty_string_is_written_value_by_
     assert _yara_l(sel, "not sel") == _rule_text(" AND ".join(negated for _, negated in parts))
 
 
-# The regular expression characters a value without wildcards keeps as they are in a list's pattern (#28).
-UNESCAPED_IN_A_LIST = ".+^$[](){}|"
+# The regular expression characters the list writer once left unescaped in a value without wildcards (#28). Each is
+# escaped now, so a value that contains one stays in the list and matches only its own text.
+REGEX_CHARACTERS = ".+^$[](){}|"
 
 
-@pytest.mark.parametrize("character", UNESCAPED_IN_A_LIST)
-def test_a_list_value_with_a_regex_character_is_written_value_by_value(character: str):
-    # In the list's pattern the character keeps its meaning ("a|b" or "a{0}b" would match other text, "a(b" isn't a
-    # pattern at all), so the value is written by itself, as a quoted string that means only its own text.
-    value = "a" + character + "b"
-    quoted = '"' + value.replace("{", "{{").replace("}", "}}") + '" nocase'
-    sel = 'namespace: ["' + value + '", abc]'
-    assert _yara_l(sel) == _rule_text("(" + _any("{m} = " + quoted) + " OR " + EXACT_ABC[0] + ")")
-    assert _yara_l(sel, "not sel") == _rule_text(_none("{m} != " + quoted) + " AND " + EXACT_ABC[1])
+def _negated_lists(parts: list[str]) -> str:
+    """Each member's negated list: one != per value, joined with AND, the members' groups joined with AND."""
+    return " AND ".join(_each("(" + " AND ".join("{m} != /" + part + "/ nocase" for part in parts) + ")"))
+
+
+@pytest.mark.parametrize("character", REGEX_CHARACTERS)
+def test_a_list_value_with_a_regex_character_stays_in_the_list_escaped(character: str):
+    # "a|b" or "a{0}b" would match other text unescaped, and "a(b" isn't a pattern at all; escaped, the value's part
+    # of the list's pattern matches only its own text, anchored at both ends (#18, #28).
+    escaped = "^a\\" + character.replace("{", "{{").replace("}", "}}") + "b$"
+    sel = 'namespace: ["a' + character + 'b", abc]'
+    assert _yara_l(sel) == _rule_text(_any("{m} = /" + escaped + "|^abc$/ nocase"))
+    assert _yara_l(sel, "not sel") == _rule_text(_negated_lists([escaped, "^abc$"]))
 
 
 def test_list_values_that_match_only_their_own_text_stay_one_list():
-    # Literal "*", "?", "\", "/" and '"' are escaped in the list's pattern; a number, a hex digest and a lone
-    # surrogate have no regular expression character. Each matches only its own text, so the list stays one list.
+    # Every regular expression character and "/" is escaped in the list's pattern, and each value is anchored at both
+    # ends; a number, a hex digest and a lone surrogate have no regular expression character. Each matches only its
+    # own text, so the list stays one list.
     sel = "namespace: ['a\\*b', 'c\\?d', 'e\\f', 'g/h', 'i\"j', 5, d41d8cd98f00b204e9800998ecf8427e, \"\\ud800\", abc]"
-    pattern = 'a\\*b|c\\?d|e\\\\f|g\\/h|i\\"j|5|d41d8cd98f00b204e9800998ecf8427e|\ud800|abc'
-    assert _yara_l(sel) == _rule_text(_any("{m} = /" + pattern + "/ nocase"))
-    assert _yara_l(sel, "not sel") == _rule_text(
-        " AND ".join(_each("(" + " AND ".join("{m} != /" + part + "/ nocase" for part in pattern.split("|")) + ")"))
-    )
+    parts = [
+        "^a\\*b$",
+        "^c\\?d$",
+        "^e\\\\f$",
+        "^g\\/h$",
+        '^i"j$',
+        "^5$",
+        "^d41d8cd98f00b204e9800998ecf8427e$",
+        "^\ud800$",
+        "^abc$",
+    ]
+    assert _yara_l(sel) == _rule_text(_any("{m} = /" + "|".join(parts) + "/ nocase"))
+    assert _yara_l(sel, "not sel") == _rule_text(_negated_lists(parts))
 
 
 def test_a_list_value_with_an_unreplaced_placeholder_gets_pysigmas_error():
@@ -346,9 +362,9 @@ def test_a_list_value_with_an_unreplaced_placeholder_gets_pysigmas_error():
 
 
 def test_a_list_whose_values_cant_match_an_empty_string_stays_one_list():
-    # '?*' needs at least one character: its part of the list's regular expression is ".", which an empty string
+    # '?*' needs at least one character: its part of the list's regular expression is "^.", which an empty string
     # doesn't match.
-    assert _yara_l("namespace: ['?*', abc]") == _rule_text(_any("{m} = /.|abc/ nocase"))
+    assert _yara_l("namespace: ['?*', abc]") == _rule_text(_any("{m} = /^.|^abc$/ nocase"))
 
 
 def test_an_empty_text_part_beside_a_wildcard_is_not_text():

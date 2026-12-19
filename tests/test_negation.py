@@ -5,8 +5,9 @@ laws (NOT (a AND b) is (NOT a) OR (NOT b), and NOT (a OR b) is (NOT a) AND (NOT 
 The expected text was worked out from those rules, not copied from the backend's output. The default output and
 the whole YARA-L rule are compared as complete strings.
 
-Negated value lists keep the text they had before this change: the endswith-list (#18) and cased-list (#29) bugs
-are out of scope here, so those shapes aren't listed.
+Negated value lists keep their own text: one != per value, each value anchored and escaped as it is alone (#18, #28;
+tests/test_value_lists.py checks the list shapes). The cased-list bug (#29) is out of scope here, so that shape isn't
+listed.
 
 The queries are also checked against the rule's meaning on sample events (tests/query_oracle.py), which guards the
 grouping and the AND/OR swap, and every Sigma value type is checked to be negated or rejected.
@@ -527,17 +528,19 @@ EXPECTED: dict[str, dict[str, str]] = {
         "other and not (not sel)": 'USER = "alice" nocase AND PORT = 0',
     },
     "string list": {
-        "sel": "IMG = /a.exe|b.exe/ nocase",
-        "not sel": "(IMG != /a.exe/ nocase AND IMG != /b.exe/ nocase)",
-        "other and not sel": 'USER = "alice" nocase AND (IMG != /a.exe/ nocase AND IMG != /b.exe/ nocase)',
-        "other or not sel": 'USER = "alice" nocase OR ((IMG != /a.exe/ nocase AND IMG != /b.exe/ nocase))',
-        "not (sel and other)": '((IMG != /a.exe/ nocase AND IMG != /b.exe/ nocase)) OR (USER != "alice" nocase)',
-        "not (sel or other)": '(IMG != /a.exe/ nocase AND IMG != /b.exe/ nocase) AND USER != "alice" nocase',
-        "not 1 of sel*": '(IMG != /a.exe/ nocase AND IMG != /b.exe/ nocase) AND USER != "bob" nocase',
-        "not all of sel*": '((IMG != /a.exe/ nocase AND IMG != /b.exe/ nocase)) OR (USER != "bob" nocase)',
-        "not (not sel)": "IMG = /a.exe|b.exe/ nocase",
-        "not (other and not sel)": '(USER != "alice" nocase) OR IMG = /a.exe|b.exe/ nocase',
-        "other and not (not sel)": 'USER = "alice" nocase AND IMG = /a.exe|b.exe/ nocase',
+        "sel": "IMG = /^a\\.exe$|^b\\.exe$/ nocase",
+        "not sel": "(IMG != /^a\\.exe$/ nocase AND IMG != /^b\\.exe$/ nocase)",
+        "other and not sel": 'USER = "alice" nocase AND (IMG != /^a\\.exe$/ nocase AND IMG != /^b\\.exe$/ nocase)',
+        "other or not sel": 'USER = "alice" nocase OR ((IMG != /^a\\.exe$/ nocase AND IMG != /^b\\.exe$/ nocase))',
+        "not (sel and other)": (
+            '((IMG != /^a\\.exe$/ nocase AND IMG != /^b\\.exe$/ nocase)) OR (USER != "alice" nocase)'
+        ),
+        "not (sel or other)": '(IMG != /^a\\.exe$/ nocase AND IMG != /^b\\.exe$/ nocase) AND USER != "alice" nocase',
+        "not 1 of sel*": '(IMG != /^a\\.exe$/ nocase AND IMG != /^b\\.exe$/ nocase) AND USER != "bob" nocase',
+        "not all of sel*": '((IMG != /^a\\.exe$/ nocase AND IMG != /^b\\.exe$/ nocase)) OR (USER != "bob" nocase)',
+        "not (not sel)": "IMG = /^a\\.exe$|^b\\.exe$/ nocase",
+        "not (other and not sel)": '(USER != "alice" nocase) OR IMG = /^a\\.exe$|^b\\.exe$/ nocase',
+        "other and not (not sel)": 'USER = "alice" nocase AND IMG = /^a\\.exe$|^b\\.exe$/ nocase',
     },
 }
 
@@ -737,8 +740,9 @@ def _tree(rule: str) -> object:
     return _parsed_tree(collection)
 
 
-# Not checked against sample events: a negated endswith list (#18) and a negated cased list (#29), whose negated
-# text is wrong in ways those issues cover. Neither is in SHAPES, and neither is marked as an expected failure.
+# Not checked against sample events: a negated cased list (#29), whose negated text is wrong in a way that issue
+# covers. It isn't in SHAPES, and isn't marked as an expected failure. The other list shapes, an endswith list (#18)
+# among them, are checked on sample events in tests/test_value_lists.py.
 EVENTS = sample_events()
 
 

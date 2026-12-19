@@ -121,7 +121,7 @@ def test_a_list_gives_each_member_its_own_values_and_the_unrouted_ones():
 
 def test_a_list_of_one_algorithm_leaves_the_other_members_out():
     sel = "Hashes: ['MD5=aa', 'md5=bb']"
-    assert _yara_l(sel) == _rule_text(_any("md5", "= /aa|bb/ nocase"))
+    assert _yara_l(sel) == _rule_text(_any("md5", "= /^aa$|^bb$/ nocase"))
 
 
 QUOTED_AA = '"aa" nocase'

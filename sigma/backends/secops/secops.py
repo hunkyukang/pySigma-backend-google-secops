@@ -86,8 +86,9 @@ FIELD_NAME_PATTERN = re.compile(r"(?:\$[A-Za-z_][A-Za-z0-9_]*\.)?[A-Za-z_][A-Za-
 # - a string value without wildcards: _string_literal, which writes it through quoted_string
 #   (sigma/pipelines/secops/quoting.py);
 # - a string value with wildcards: _regex_body and _anchored;
-# - one value of a value list: SecOpsBackend.convert_value_for_in_expression (through
-#   _regex_body for a value with wildcards);
+# - one value of a value list: SecOpsBackend.convert_value_for_in_expression, through _regex_body and
+#   _anchored, as for a single value with wildcards, so each value of the list matches what it would match
+#   alone (#18, #28); an empty string is "^$";
 # - a |re pattern: SecOpsBackend.convert_value_re, which keeps each backslash pair as written,
 #   puts a backslash before a / or " that isn't already escaped, and adds a (?i) style prefix
 #   for the |i, |m and |s flags;
@@ -98,8 +99,8 @@ FIELD_NAME_PATTERN = re.compile(r"(?:\$[A-Za-z_][A-Za-z0-9_]*\.)?[A-Za-z_][A-Za-
 #   schema doesn't have), including the number of a comparison: str() of the number, in
 #   SecOpsBackend._field_condition;
 # - a number in a value list on a field with no typed writer (or one the schema doesn't have), string fields
-#   included: str() of the number, as regex text, in convert_value_for_in_expression. A list on an enum, numeric
-#   or bool field never gets there: each value goes to that field's typed writer;
+#   included: str() of the number, escaped and anchored as regex text, in convert_value_for_in_expression. A list
+#   on an enum, numeric or bool field never gets there: each value goes to that field's typed writer;
 # - a |cidr value: SecOpsBackend.convert_condition_field_eq_val_cidr, which writes the network
 #   in Python's notation and rejects an IPv6 scope ID.
 # For a single field condition (not a value list), _field_condition puts the written value into a
@@ -139,17 +140,6 @@ _REGEX_SPECIAL_CHARS = frozenset(".*+?^$[](){}\\|/")
 # Python's re can. This is pySigma's own RE2 wrapper (sigma/policy/regex_engine.py in pySigma 2.2.0),
 # which needs the google-re2 package that pySigma 2.2.0 depends on.
 _ENUM_PATTERN_ENGINE = RE2RegexEngine()
-
-# The regular expression special characters that convert_value_for_in_expression leaves as they are in a value without
-# wildcards (#28): _REGEX_SPECIAL_CHARS without "\", "*", "?" and "/", which it escapes. pySigma 2.5.0's
-# SigmaString.to_regex() escapes the same set as 2.2.0's. Besides "{" and "}" (a counted repetition such as a{0}) and
-# "]", it holds every printable ASCII character, other than the four escaped, that google-re2 1.1.20261208 doesn't read
-# as itself between two letters. In a value list on a grouped alias in YARA-L, a value without wildcards that contains
-# one of them is written by itself (SecOpsBackend._alias_list_value_written_alone), because its part of the list's
-# pattern could then match the empty string, as "a|" and "a{0}" do, or change the other values' parts. When any value
-# of a list is written by itself, the whole list is written value by value
-# (SecOpsBackend.decide_convert_condition_as_in_expression).
-_LIST_UNESCAPED_SPECIAL_CHARS = _REGEX_SPECIAL_CHARS - frozenset("\\*?/")
 
 # The only number text the backend writes on a numeric field (see SecOpsBackend._number_condition): a whole number
 # in ASCII decimal digits without a sign or leading zeros, and for a float or double field an optional "." and
@@ -921,13 +911,11 @@ class SecOpsBackend(TextQueryBackend):
         - on a grouped alias in YARA-L (_member_fields), which _list_written writes member by member: a member has a
           kind in _TYPED_WRITERS, for the same reason;
         - on a grouped alias in YARA-L, a value _alias_list_value_written_alone picks: one whose part of the list's
-          regular expression (what convert_value_for_in_expression writes for it) can match the empty string, such
-          as '', '*' and |contains: '', or that has a regular expression character left unescaped there. An
-          unanchored alternation with an alternative that matches the empty string matches every value, so the list
-          wouldn't mean what the value means on an alias (no member set, #55 M2), and a member left with only such
-          values (after hash routing) would get an empty pattern, which can't be written. When any value is picked,
-          the whole list is written value by value, each value in its own form (_member_condition); when none is,
-          each member gets one list.
+          regular expression (what convert_value_for_in_expression writes for it) matches every value, as for '*' and
+          |contains: '', or the empty string, which on an alias means that no member is set (#55 M2), not that one
+          member is empty. Written by itself, each such value keeps the form it has on an alias. When any value is
+          picked, the whole list is written value by value, each value in its own form (_member_condition); when none
+          is, each member gets one list.
 
         This method is the only way to the list writers: this backend's _written and _negation_of call them only when
         it returns True.
@@ -957,16 +945,13 @@ class SecOpsBackend(TextQueryBackend):
         regular expression (see decide_convert_condition_as_in_expression).
 
         The backend builds the list's pattern itself (convert_value_for_in_expression), so this is decided from the
-        value's parts, never by running a pattern:
+        value's parts, never by running a pattern. Every value is escaped and anchored there as it would be alone, so
+        only these values are written by themselves:
 
-        - a value with wildcards becomes _regex_body's pattern, whose text is escaped, "*" is ".*" and "?" is ".".
-          It can match the empty string only when it has no text and no "?": an empty value or one made only of "*"
-          (such as '*' and |contains: ''). Such a value is written by itself;
-        - a value without wildcards keeps the regular expression characters in _LIST_UNESCAPED_SPECIAL_CHARS as they
-          are (#28), so one that contains any of them is written by itself, as is the empty string (M2 on #55). Any
-          other value matches only its own text;
-        - a value with a placeholder no pipeline replaced is written by itself, where its writer raises pySigma's
-          SigmaPlaceholderError.
+        - a value with wildcards and no text and no "?", made only of "*" (such as '*' and |contains: ''), whose
+          part of the list's pattern ("^") matches every value, set or not;
+        - the empty string, which means "no member is set" on an alias (M2 on #55), not "some member is empty";
+        - a value with a placeholder no pipeline replaced, where its writer raises pySigma's SigmaPlaceholderError.
 
         A number is read as its text, as convert_value_for_in_expression reads it. When any value of a list gives True,
         decide_convert_condition_as_in_expression writes the whole list value by value. Writing a value by itself is
@@ -980,8 +965,7 @@ class SecOpsBackend(TextQueryBackend):
             return True
         if value.contains_special():
             return not any(part == SpecialChars.WILDCARD_SINGLE or (isinstance(part, str) and part) for part in parts)
-        text = "".join(cast(list[str], parts))
-        return text == "" or any(character in _LIST_UNESCAPED_SPECIAL_CHARS for character in text)
+        return "".join(cast(list[str], parts)) == ""
 
     def _enum_condition(
         self, cond: ConditionFieldEqualsValueExpression, enum_type: UDMFieldType
@@ -1836,7 +1820,7 @@ class SecOpsBackend(TextQueryBackend):
             self.re_not_expression.format(
                 field=self.escape_and_quote_field(first_arg.field),
                 regex=_regex_literal(
-                    self._negated_list_pattern(cast(SigmaString | SigmaNumber, arg.value), state),
+                    self.convert_value_for_in_expression(cast(SigmaString | SigmaNumber, arg.value), state),
                     getattr(arg, "source", None),
                 ),
             )
@@ -1845,39 +1829,31 @@ class SecOpsBackend(TextQueryBackend):
 
         return self.group_expression.format(expr=joiner.join(converted))
 
-    def _negated_list_pattern(self, value: SigmaString | SigmaNumber, state: ConversionState) -> str:
-        """The pattern for one value of a negated value list, which gets a regex of its own.
-
-        convert_value_for_in_expression returns an empty pattern for an empty string or a value
-        made only of "*" wildcards, which would be written as "//", the start of a comment. An
-        empty string matches only an empty value ("^$"); a value of only "*" wildcards matches
-        anything ("^", as _anchored writes it).
-        """
-        pattern = self.convert_value_for_in_expression(value, state)
-        if pattern == "":
-            return "^" if isinstance(value, SigmaString) and value.contains_special() else "^$"
-        return pattern
-
     def convert_value_for_in_expression(self, value: SigmaString | SigmaNumber, state: ConversionState) -> str:
-        """Write one value of a value list as part of a regular expression, without delimiters.
+        """Write one value of a value list as a regular expression, without delimiters.
 
         SecOps has no IN operator, so the values of a list are joined with "|" into one regex
         (or, when negated, each becomes its own regex). The caller adds the delimiters with
         _regex_literal.
 
-        - A value with wildcards is converted by _regex_body, without anchors.
-        - A value without wildcards keeps the escaping the backend has always used (a
-          backslash before backslashes, double quotes and literal "*" and "?"; other regex
-          special characters aren't escaped), plus a backslash before "/" so the value can't
-          close the regex.
+        Each value is written as its own anchored alternative, by _regex_body and _anchored, the
+        helpers that write a single value with wildcards, so it matches exactly what it would match
+        alone (#18, #28): every regex special character and "/" is escaped, "^" is added unless the
+        value starts with a "*" wildcard and "$" unless it ends with one ('cmd' is ^cmd$,
+        |endswith: 'cmd' is cmd$, |contains: 'cmd' is cmd). "|" binds less tightly than anything
+        else in RE2, so each anchor belongs to its own alternative. An empty string is "^$", which
+        matches only an empty value, and a value made only of "*" wildcards is "^", which matches
+        anything; neither is ever an empty pattern. A number is written as the text str() gives it.
         """
         # pySigma 2.2.0's decide_convert_condition_as_in_expression only builds value lists
         # whose values are all strings or numbers, which is why the callers can cast.
         if not isinstance(value, SigmaString):
             value = SigmaString.from_str(str(value))
-        if value.contains_special():
-            return _regex_body(value)[0]
-        return value.convert(escape_char="\\", wildcard_multi="*", wildcard_single="?", add_escaped='"\\/')
+        pattern, leading, trailing = _regex_body(value)
+        if not pattern and not leading:
+            # Only an empty string has no pattern and no leading "*"; one made only of "*" has both.
+            return "^$"
+        return _anchored(pattern, leading, trailing)
 
     def finalize_query(
         self,

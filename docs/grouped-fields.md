@@ -56,25 +56,21 @@ it:
 - `null`, an empty string and `|exists: false` hold when every member is empty: an `AND` of the members. Negated, some
   member is set: an `OR`.
 - A value list that stays one list is written as one list per member, joined with `OR`, and matches as it does in
-  the default format, with the same limits (see
-  [#18](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/18) and
-  [#28](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/28)). Two kinds of list are written
-  value by value instead, so each value gets its own condition, written as it would be alone (an exact match for a
-  string without wildcards): a list on a grouped field with a member that holds numbers, an enum or true/false, which
-  can't take a regular expression; and a list with a value that the backend writes by itself, decided from the value
-  as written, without running a regular expression:
-  - an empty value, or a wildcard value made only of `*`, such as `''`, `'*'` or `|contains: ''`. In one regular
-    expression such a value would match every value, and on `hash` a member could be left with an empty pattern;
-  - a value without wildcards that contains one of the regular expression characters `.`, `+`, `^`, `$`, `[`, `]`,
-    `(`, `)`, `{`, `}` and `|`, which a list leaves unescaped
-    ([#28](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/28)), such as a domain name;
+  the default format: each value of the list is anchored and escaped as it would be alone, so it matches only what
+  the value matches by itself
+  ([#18](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/18),
+  [#28](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/28)). For `hostname: ['a', 'b.c']`, both
+  formats write `/^a$|^b\.c$/ nocase`, on the alias in the default format and on each member in YARA-L. Two kinds of
+  list are written value by value instead, so each value gets its own condition, written as it would be alone (an
+  exact match for a string without wildcards): a list on a grouped field with a member that holds numbers, an enum or
+  true/false, which can't take a regular expression; and a list with a value that the backend writes by itself,
+  decided from the value as written, without running a regular expression:
+  - an empty value, or a wildcard value made only of `*`, such as `''`, `'*'` or `|contains: ''`. On a grouped field
+    an empty value means that no member is set, and a value made only of `*` matches every value, so neither keeps
+    its meaning as one part of a list written for each member;
   - a value with a placeholder no pipeline replaced, which gets pySigma's placeholder error either way.
 
-  A list with no such value stays one regular expression per member, which keeps the rule short. So the two formats
-  differ for a list that is written value by value. For `hostname: ['a', 'b.c']`, the default format writes
-  `hostname = /a|b.c/ nocase`, a substring match in which `.` matches any character, while YARA-L writes
-  `hostname = "a" nocase` and `hostname = "b.c" nocase` for each member, each an exact match. A list with no such
-  value, such as `hostname: ['a', 'b']`, is written as `/a|b/ nocase` in both.
+  A list with no such value stays one regular expression per member, which keeps the rule short.
 - `|all` is an `AND` of the values, each an `OR` of the members.
 - A value the backend rejects on the grouped field is rejected in both formats, with the same error. The error for
   a comparison such as `|gt` names the grouped field; the errors for a field reference and a boolean, which come from

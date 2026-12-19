@@ -145,11 +145,11 @@ CASES = {
     # #47: one ID that isn't in the table means no filter; all IDs in the table means their types.
     "47-partly-known": (
         _rule(_windows_service("security"), _event_id(f"[4624, {UNDOCUMENTED_EVENT_ID}]")),
-        _expected([], *_host_query(f"/4624|{UNDOCUMENTED_EVENT_ID}/ nocase")),
+        _expected([], *_host_query(f"/^4624$|^{UNDOCUMENTED_EVENT_ID}$/ nocase")),
     ),
     "47-all-known": (
         _rule(_windows_service("security"), _event_id("[4624, 4625]")),
-        _expected(["USER_LOGIN"], *_host_query("/4624|4625/ nocase")),
+        _expected(["USER_LOGIN"], *_host_query("/^4624$|^4625$/ nocase")),
     ),
     # #48: Sysmon log sources get the types Google's WINDOWS_SYSMON parser stores.
     "48-file_event": (
@@ -280,16 +280,17 @@ CASES = {
         _rule(_windows_service("sysmon"), "    selection:\n        EventID: [1, 3]\n        CommandLine: x"),
         _expected(
             ["NETWORK_CONNECTION", "PROCESS_LAUNCH"],
-            'metadata.product_event_type = /1|3/ nocase AND target.process.command_line = "x" nocase',
-            '$event1.metadata.product_event_type = /1|3/ nocase AND $event1.target.process.command_line = "x" nocase',
+            'metadata.product_event_type = /^1$|^3$/ nocase AND target.process.command_line = "x" nocase',
+            "$event1.metadata.product_event_type = /^1$|^3$/ nocase"
+            ' AND $event1.target.process.command_line = "x" nocase',
         ),
     ),
     "sysmon-1-3-image": (
         _rule(_windows_service("sysmon"), "    selection:\n        EventID: [1, 3]\n        Image: a.exe"),
         _expected(
             ["NETWORK_CONNECTION", "PROCESS_LAUNCH"],
-            'metadata.product_event_type = /1|3/ nocase AND principal.process.file.full_path = "a.exe" nocase',
-            "$event1.metadata.product_event_type = /1|3/ nocase"
+            'metadata.product_event_type = /^1$|^3$/ nocase AND principal.process.file.full_path = "a.exe" nocase',
+            "$event1.metadata.product_event_type = /^1$|^3$/ nocase"
             ' AND $event1.principal.process.file.full_path = "a.exe" nocase',
         ),
     ),
@@ -320,9 +321,9 @@ CASES = {
         ),
         _expected(
             [],
-            f"metadata.product_event_type = /4688|{UNDOCUMENTED_EVENT_ID}/ nocase"
+            f"metadata.product_event_type = /^4688$|^{UNDOCUMENTED_EVENT_ID}$/ nocase"
             ' AND target.process.command_line = "x" nocase',
-            f"$event1.metadata.product_event_type = /4688|{UNDOCUMENTED_EVENT_ID}/ nocase"
+            f"$event1.metadata.product_event_type = /^4688$|^{UNDOCUMENTED_EVENT_ID}$/ nocase"
             ' AND $event1.target.process.command_line = "x" nocase',
         ),
     ),
@@ -330,8 +331,8 @@ CASES = {
         _rule(_windows_service("sysmon"), "    selection:\n        EventID: [1, 27]\n        Image: a.exe"),
         _expected(
             [],
-            'metadata.product_event_type = /1|27/ nocase AND target.process.file.full_path = "a.exe" nocase',
-            "$event1.metadata.product_event_type = /1|27/ nocase"
+            'metadata.product_event_type = /^1$|^27$/ nocase AND target.process.file.full_path = "a.exe" nocase',
+            "$event1.metadata.product_event_type = /^1$|^27$/ nocase"
             ' AND $event1.target.process.file.full_path = "a.exe" nocase',
         ),
     ),
@@ -343,9 +344,9 @@ CASES = {
         ),
         _expected(
             [],
-            f"metadata.product_event_type = /4624|{UNDOCUMENTED_EVENT_ID}/ nocase"
+            f"metadata.product_event_type = /^4624$|^{UNDOCUMENTED_EVENT_ID}$/ nocase"
             ' AND principal.ip = "1.2.3.4" nocase AND principal.hostname = "w" nocase',
-            f"$event1.metadata.product_event_type = /4624|{UNDOCUMENTED_EVENT_ID}/ nocase"
+            f"$event1.metadata.product_event_type = /^4624$|^{UNDOCUMENTED_EVENT_ID}$/ nocase"
             ' AND $event1.principal.ip = "1.2.3.4" nocase AND $event1.principal.hostname = "w" nocase',
         ),
     ),
@@ -403,9 +404,9 @@ CASES = {
         ),
         _expected(
             [],
-            'metadata.product_event_type = /4|4624/ nocase AND principal.user.userid = "s" nocase'
+            'metadata.product_event_type = /^4$|^4624$/ nocase AND principal.user.userid = "s" nocase'
             ' AND ip = "1.2.3.4" nocase',
-            '$event1.metadata.product_event_type = /4|4624/ nocase AND $event1.principal.user.userid = "s" nocase'
+            '$event1.metadata.product_event_type = /^4$|^4624$/ nocase AND $event1.principal.user.userid = "s" nocase'
             f" AND {_any_member('ip', '1.2.3.4')}",
         ),
     ),
@@ -493,7 +494,7 @@ CASES = {
     # Security event IDs 1.0.0 didn't know, with one it knew: Google gives both USER_LOGIN.
     "57-security-4624-4672": (
         _rule(_windows_service("security"), _event_id("[4624, 4672]")),
-        _expected(["USER_LOGIN"], *_host_query("/4624|4672/ nocase")),
+        _expected(["USER_LOGIN"], *_host_query("/^4624$|^4672$/ nocase")),
     ),
     # Event log cleared (1102) is written to the Security channel by Microsoft-Windows-Eventlog, not by
     # Microsoft-Windows-Security-Auditing, which documents no 1102.
@@ -521,9 +522,10 @@ CASES = {
         ),
         _expected(
             [],
-            "metadata.product_name = /Microsoft-Windows-Security-Auditing|Microsoft-Windows-Eventlog/ nocase"
+            "metadata.product_name = /^Microsoft-Windows-Security-Auditing$|^Microsoft-Windows-Eventlog$/ nocase"
             ' AND metadata.product_event_type = "4624" nocase AND principal.hostname = "h" nocase',
-            "$event1.metadata.product_name = /Microsoft-Windows-Security-Auditing|Microsoft-Windows-Eventlog/ nocase"
+            "$event1.metadata.product_name"
+            " = /^Microsoft-Windows-Security-Auditing$|^Microsoft-Windows-Eventlog$/ nocase"
             ' AND $event1.metadata.product_event_type = "4624" nocase AND $event1.principal.hostname = "h" nocase',
         ),
     ),
@@ -538,9 +540,9 @@ CASES = {
         ),
         _expected(
             [],
-            "metadata.product_name = /Microsoft-Windows-HAL|Microsoft-Windows-Kernel-General/ nocase"
+            "metadata.product_name = /^Microsoft-Windows-HAL$|^Microsoft-Windows-Kernel-General$/ nocase"
             ' AND metadata.product_event_type = "16" nocase AND principal.hostname = "h" nocase',
-            "$event1.metadata.product_name = /Microsoft-Windows-HAL|Microsoft-Windows-Kernel-General/ nocase"
+            "$event1.metadata.product_name = /^Microsoft-Windows-HAL$|^Microsoft-Windows-Kernel-General$/ nocase"
             ' AND $event1.metadata.product_event_type = "16" nocase AND $event1.principal.hostname = "h" nocase',
         ),
     ),

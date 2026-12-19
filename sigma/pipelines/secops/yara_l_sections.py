@@ -55,8 +55,11 @@ _FIELD_PREFIX = "field_"
 
 MAX_RULE_CHARACTERS = 1_000_000
 """The longest YARA-L rule SecOps accepts, in characters. A tenant rejected a longer one with "compilation error
-parsing human rule: provided string is too long: 2908030, max rule characters: 1000000: invalid argument" (#55, T3).
-Google documents no such limit for rules. SecOpsBackend.finalize_query_yara_l checks every rule against it."""
+parsing human rule: provided string is too long: 2908030, max rule characters: 1000000: invalid argument" (#55, M3).
+Google documents no such limit for rules. SecOpsBackend.finalize_query_yara_l checks every rule against it.
+
+Unverified (#55, M7): whether SecOps counts characters or UTF-8 bytes. The backend counts characters. If SecOps counts
+bytes, a rule with non-ASCII text could pass the backend's check and still be rejected by SecOps."""
 
 MAX_VARIABLE_NAME_LENGTH = 64
 """The longest outcome variable name variable_name() writes, without the "$". This is the backend's own limit: Google

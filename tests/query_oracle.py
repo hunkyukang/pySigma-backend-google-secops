@@ -11,7 +11,7 @@ output syntax fails the tests instead of passing unchecked. A field name may car
 A grouped alias (such as hash or user) stands for several member fields. The callers name the aliases they use and
 their members (`aliases`); events hold the members' values. On the Sigma side a condition on an alias holds when it
 holds for any member, except null, an empty string and exists: false, which hold when they hold for every member:
-the meaning UDM search gives an alias on a SecOps tenant (#55, U2, U3 and T2).
+the meaning UDM search gives an alias on a SecOps tenant (#55, U2, U3 and M2).
 """
 
 import ipaddress

@@ -1,4 +1,4 @@
-"""A YARA-L rule longer than SecOps accepts is rejected (#55, T3).
+"""A YARA-L rule longer than SecOps accepts is rejected (#55, M3).
 
 A tenant rejected a rule of 2,908,030 characters: "provided string is too long: 2908030, max rule characters:
 1000000". The backend checks the finished rule's length, in YARA-L only; UDM search has no known limit.
@@ -51,7 +51,7 @@ def test_a_rule_one_character_over_the_limit_is_rejected():
         SecOpsBackend(secops_udm_pipeline()).convert(_rule(MAX_RULE_CHARACTERS + 1), "yara_l")
     assert str(error.value) == (
         "The YARA-L rule is 1,000,001 characters long, more than the 1,000,000 characters SecOps accepts in a rule. "
-        "Put long value lists in a SecOps data table and look them up with in %table.column instead"
+        "Put long value lists in a SecOps data table and look them up with `in %table.column` instead"
     )
 
 
@@ -60,7 +60,7 @@ def test_a_rule_over_the_limit_is_collected_with_collect_errors():
     assert backend.convert(_rule(MAX_RULE_CHARACTERS + 1), "yara_l") == []
     assert [str(error) for _, error in backend.errors] == [
         "The YARA-L rule is 1,000,001 characters long, more than the 1,000,000 characters SecOps accepts in a rule. "
-        "Put long value lists in a SecOps data table and look them up with in %table.column instead"
+        "Put long value lists in a SecOps data table and look them up with `in %table.column` instead"
     ]
 
 
@@ -72,8 +72,9 @@ def test_the_default_format_has_no_limit():
 
 
 def test_the_limit_counts_characters_not_bytes():
-    # SecOps's message counts "max rule characters"; a rule of the limit in characters is written even when it is
-    # longer in UTF-8 bytes.
+    # SecOps's message says "max rule characters", but whether it counts characters or UTF-8 bytes is unverified
+    # (#55, M7). The backend counts characters, so a rule of the limit in characters is written even when it is
+    # longer in UTF-8 bytes. If SecOps counts bytes, such a rule could pass here and be rejected by SecOps.
     value = "\u00e9" * (MAX_RULE_CHARACTERS - FRAME)
     collection = SigmaCollection.from_yaml(RULE.format(value=value))
     assert SecOpsBackend(secops_udm_pipeline()).convert(collection, "yara_l") == [

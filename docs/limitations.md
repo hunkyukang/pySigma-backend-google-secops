@@ -16,11 +16,16 @@ around them.
   "compilation error parsing human rule: provided string is too long: 2908030, max rule characters: 1000000"
   ([#55](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/55)). Google's
   [service limits page](https://docs.cloud.google.com/chronicle/docs/reference/service-limits) doesn't list this
-  limit; for a retrohunt it says "The combined text size of all rules must not exceed 1 MB." The backend rejects a
-  longer YARA-L rule with an error, so sigma-cli's `-s` option skips it. The longest rules come from long value lists
-  and from [grouped fields](grouped-fields.md), which YARA-L writes as each of their members. The error suggests
-  putting long value lists in a SecOps data table and looking them up with `in %table.column`, the syntax Google's
+  limit; for a retrohunt it says "The combined text size of all rules must not exceed 1 MB." Whether SecOps counts
+  characters or UTF-8 bytes is unverified
+  ([#55](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/55), check M7). The backend counts
+  characters, so if SecOps counts bytes, a rule with non-ASCII text could pass the backend's check and be rejected by
+  SecOps. The backend rejects a longer YARA-L rule with an error, so sigma-cli's `-s` option skips it. The longest
+  rules come from long value lists and from [grouped fields](grouped-fields.md), which YARA-L writes as each of their
+  members. The error suggests putting long value lists in a SecOps data table and looking them up with
+  `in %table.column`, the syntax Google's
   [reference lists and data tables page](https://docs.cloud.google.com/chronicle/docs/yara-l/reference-list-syntax)
-  documents (`$e.target.hostname in %data_table_name.column_name`). The backend doesn't write such a lookup itself
-  yet ([#155](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/155)). UDM search has no known
-  limit, so the default format has no check.
+  documents (`$e.target.hostname in %data_table_name.column_name`). A long list of wildcard or `|contains` values
+  needs the regular expression form on the same page, `in regex %table.column`. The backend doesn't write such a
+  lookup itself yet ([#155](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/155)). UDM search has no
+  known limit, so the default format has no check.

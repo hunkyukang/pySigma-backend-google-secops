@@ -174,18 +174,20 @@ npx -y markdownlint-cli@0.45.0 --disable MD013 -- *.md docs
     names the alias in both formats), then `_member_condition` writes it for each member through `_field_condition`
     and returns an `_AnyMember`: positive `(m1 ... OR m2 ...)`, negated an AND of the opposite conditions without
     parentheses; for `null`, an empty string and `|exists: false` (`every`) positive `(m1 = "" AND m2 = "")`, negated
-    `(m1 != "" OR m2 != "")`, which is what UDM search gives the alias (U2, U3, T2). A query expression is
+    `(m1 != "" OR m2 != "")`, which is what UDM search gives the alias (U2, U3, M2). A query expression is
     `((t1) OR (t2))` and still can't be negated. `_list_written` is the one place a value list is written: on an
     alias in YARA-L each member gets its own list, joined with OR, and negated each member's negated list joined with
     AND. On an alias in YARA-L, `decide_convert_condition_as_in_expression` (the one place that decides) keeps a
     list off the list writers, so each value is written by itself through `_field_written`, in two cases: a member
     has a kind in `_TYPED_WRITERS`, or `_alias_list_value_written_alone` picks a value. It decides from the value's
-    parts and never runs a pattern: a wildcard value with no text and no `?` (`'*'`, `|contains: ''`), whose part of
-    the list's regular expression matches the empty string; the empty value (T2); and a value without wildcards that
-    contains a character in `_LIST_UNESCAPED_SPECIAL_CHARS` (`.+^$[](){}|`), which `convert_value_for_in_expression`
-    leaves unescaped (#28). An empty-matching value would make the alternation match every value and, after hash
-    routing, could leave a member an empty pattern; by itself each value keeps its own form. If any value in an alias
-    list must be written by itself, the whole list is written value by value; otherwise each member gets one list.
+    parts and never runs a pattern, and picks four kinds of value: a wildcard value with no text and no `?` (`'*'`,
+    `|contains: ''`), whose part of the list's regular expression matches the empty string; the empty value (M2); a
+    value without wildcards that contains a character in `_LIST_UNESCAPED_SPECIAL_CHARS` (`.+^$[](){}|`), which
+    `convert_value_for_in_expression` leaves unescaped (#28); and a value with a placeholder no pipeline replaced,
+    which gets pySigma's placeholder error either way. An empty-matching value would make the alternation match
+    every value and, after hash routing, could leave a member an empty pattern; by itself each value keeps its own
+    form. If any value in an alias list must be written by itself, the whole list is written value by value; otherwise
+    each member gets one list.
     Elsewhere it also keeps a list off them for a timestamp part and for a field with a typed writer. None of these
     texts has an OR outside parentheses. A negated every-form inside an OR gets a second pair of parentheses from
     `_or_written`, as a negated `_AllOf` does.
@@ -197,9 +199,11 @@ npx -y markdownlint-cli@0.45.0 --disable MD013 -- *.md docs
     another algorithm's field.
   - Rule length: `finalize_query_yara_l` rejects a finished YARA-L rule longer than `MAX_RULE_CHARACTERS`
     (1,000,000, in `yara_l_sections.py`) with `SigmaFeatureNotSupportedByBackendError`; a tenant rejected a longer
-    rule (#55, T3). The message ends by suggesting a SecOps data table looked up with `in %table.column` for long
-    value lists (Google's reference list syntax page documents `in %data_table_name.column_name`); the backend
-    doesn't write such a lookup (#155). The default format has no check.
+    rule (#55, M3); whether that limit counts characters or UTF-8 bytes is unverified (M7), and the backend counts
+    characters. The message ends by suggesting a SecOps data table looked up with `in %table.column` for long
+    value lists (Google's reference list syntax page documents `in %data_table_name.column_name`, and
+    `in regex %table.column` for regular expressions); the backend doesn't write such a lookup (#155). The default
+    format has no check.
   - `output_format_processing_pipeline` adds the YARA-L pipeline when the `yara_l` format is requested.
   - It does not add the SecOps pipeline by itself (`requires_pipeline = True`). Callers pass
     `secops_udm_pipeline()`, or `-p secops_udm` in sigma-cli.
@@ -252,9 +256,9 @@ npx -y markdownlint-cli@0.45.0 --disable MD013 -- *.md docs
      attribute (`with_hash_algorithm` in `hashes.py`). Any other `ALGO=` prefix, and a value with nothing left after
      its prefix (a `|expand` placeholder counts as something after it), raise
      `SigmaFeatureNotSupportedByBackendError`; the error repeats at most 64 characters of the value. The Sigma field
-     `sha512` still maps to `hash` (#158). Values that aren't strings (`|re`, numbers, `null`,
+     `sha512` maps to `hash` (#158). Values that aren't strings (`|re`, numbers, `null`,
      `|exists`) are left alone (#87, #95). An IMPHASH value goes to `IMPORT_HASH_FIELD`
-     (`target.process.file.file_metadata.pe.import_hash`, from Google's WINDOWS_SYSMON parser page; #55 T6): an item
+     (`target.process.file.file_metadata.pe.import_hash`, from Google's WINDOWS_SYSMON parser page; #55 M6): an item
      of only import hashes is renamed, and a mixed one is split in two, joined with OR (AND for `|all`, swapped for
      `|neq`). This step decides where an `IMPHASH=` value goes, in both formats; the field mappings (step 4) send
      the Sigma fields `imphash` and `Imphash` to the same field. The step also runs on `IMPORT_HASH_FIELD` itself,
@@ -468,9 +472,11 @@ third. Read the detail page, not only an overview, because overviews leave out e
     what `!=` means on a repeated field in a YARA-L rule
     ([#75](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/75)), whether UDM search's
     case-sensitivity toggle applies to a `/regex/` literal (#55), whether SecOps accepts the eight `meta:` keys
-    added in #101 (`related`, `name`, `taxonomy`, `status`, `license`, `modified`, `fields`, `scope`), and whether
+    added in #101 (`related`, `name`, `taxonomy`, `status`, `license`, `modified`, `fields`, `scope`), whether SecOps's
+    1,000,000 rule limit counts characters or UTF-8 bytes (M7 in #55; the backend counts characters, so a rule with
+    non-ASCII text could pass it and be rejected by SecOps if SecOps counts bytes), and whether
     an unparenthesised query line, with no `OR` outside parentheses, under an unparenthesised event-type line
-    compiles and gives the same results as the parenthesised form (#102; both tracked in #55).
+    compiles and gives the same results as the parenthesised form (#102; all tracked in #55).
   - Settled on a SecOps tenant (#55): `!=` with a `/regex/` literal works in UDM search and YARA-L; an unanchored
     regular expression matches anywhere in the value (a substring match); `\/` inside a `/regex/` literal is read as
     a plain `/`; `//` inside a double-quoted string doesn't start a comment; and rule names made of lower-case ASCII
@@ -484,11 +490,11 @@ third. Read the detail page, not only an overview, because overviews leave out e
     `user`, `ip`, `namespace`) with `=`, `!=`, a regular expression, `nocase`, `net.ip_in_range_cidr` and its `NOT`
     form, `= ""` and `!= ""` (U1); `hash = "<sha256>" nocase` finds the same events as an OR of the five sha256
     members (U2); `user != "A"` means no member equals A (U3); `hostname = ""` means every member is empty and
-    `hostname != ""` that some member is set (T2); `grouped.hash` is accepted in UDM search but finds no events (U5),
+    `hostname != ""` that some member is set (M2); `grouped.hash` is accepted in UDM search but finds no events (U5),
     and in a rule `$event1.grouped.hash` compiles but finds no events while the member field finds them (G8, G9). In
-    a rule, an OR of all 13 hash members compiles and runs (T1), `!=` with `nocase` on a member field works (G10),
+    a rule, an OR of all 13 hash members compiles and runs (M1), `!=` with `nocase` on a member field works (G10),
     and a rule over 1,000,000 characters is rejected ("provided string is too long: 2908030, max rule characters:
-    1000000", T3).
+    1000000", M3).
   - Confirmed by the maintainer: a YARA-L `meta:` key can't repeat, so the backend writes one line per key and joins
     several values in that line with a comma and a space (`", "`).
 - **Sigma** (the input format): the [Sigma specification](https://github.com/SigmaHQ/sigma-specification) is the

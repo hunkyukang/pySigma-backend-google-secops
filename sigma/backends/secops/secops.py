@@ -356,7 +356,7 @@ class _AnyMember:
       events where no member equals A (U3).
     - every is true for null, an empty string and exists: false, which hold when no member is set: positive
       (p1 AND p2 ...), negated (p1' OR p2' ...), both in their own parentheses. In UDM search hostname = "" finds
-      events where every member is empty, and hostname != "" events where some member is set (#55, T2).
+      events where every member is empty, and hostname != "" events where some member is set (#55, M2).
 
     None of these texts has an OR outside parentheses.
     """
@@ -760,7 +760,7 @@ class SecOpsBackend(TextQueryBackend):
         are joined with OR, ((t1) OR (t2)), which can't be negated. Every other value gives an _AnyMember whose parts
         come from _field_condition for each member (which writes every other value type itself, or raises), so a
         member whose type has a writer in _TYPED_WRITERS gets that writer. null, an empty string and exists: false
-        hold when no member is set, and the others when any member matches (#55, T2).
+        hold when no member is set, and the others when any member matches (#55, M2).
         """
         value = cond.value
         parts = [self._field_condition(self._member_cond(cond, member), state) for member in members]
@@ -924,7 +924,7 @@ class SecOpsBackend(TextQueryBackend):
           regular expression (what convert_value_for_in_expression writes for it) can match the empty string, such
           as '', '*' and |contains: '', or that has a regular expression character left unescaped there. An
           unanchored alternation with an alternative that matches the empty string matches every value, so the list
-          wouldn't mean what the value means on an alias (no member set, #55 T2), and a member left with only such
+          wouldn't mean what the value means on an alias (no member set, #55 M2), and a member left with only such
           values (after hash routing) would get an empty pattern, which can't be written. When any value is picked,
           the whole list is written value by value, each value in its own form (_member_condition); when none is,
           each member gets one list.
@@ -963,7 +963,7 @@ class SecOpsBackend(TextQueryBackend):
           It can match the empty string only when it has no text and no "?": an empty value or one made only of "*"
           (such as '*' and |contains: ''). Such a value is written by itself;
         - a value without wildcards keeps the regular expression characters in _LIST_UNESCAPED_SPECIAL_CHARS as they
-          are (#28), so one that contains any of them is written by itself, as is the empty string (T2 on #55). Any
+          are (#28), so one that contains any of them is written by itself, as is the empty string (M2 on #55). Any
           other value matches only its own text;
         - a value with a placeholder no pipeline replaced is written by itself, where its writer raises pySigma's
           SigmaPlaceholderError.
@@ -1913,14 +1913,14 @@ class SecOpsBackend(TextQueryBackend):
         self.last_processing_pipeline.state["output_format"] = "yara_l"
         query = self.last_processing_pipeline.postprocess_query(rule, query)
         if isinstance(query, str) and len(query) > MAX_RULE_CHARACTERS:
-            # SecOps rejects a longer rule (#55, T3). A grouped alias written as its members (#145) and long value
+            # SecOps rejects a longer rule (#55, M3). A grouped alias written as its members (#145) and long value
             # lists make the largest rules, so the message points to a data table lookup, which Google documents
             # for rules as "$e.target.hostname in %data_table_name.column_name"
             # (https://docs.cloud.google.com/chronicle/docs/yara-l/reference-list-syntax). Writing one is #155.
             raise SigmaFeatureNotSupportedByBackendError(
                 f"The YARA-L rule is {len(query):,} characters long, more than the {MAX_RULE_CHARACTERS:,} characters "
                 "SecOps accepts in a rule. Put long value lists in a SecOps data table and look them up with "
-                "in %table.column instead",
+                "`in %table.column` instead",
                 source=rule.source,
             )
         return query

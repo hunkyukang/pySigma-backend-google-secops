@@ -118,8 +118,9 @@ by AttackIQ as `pysigma-backend-secops`.
   member matches, joined with OR; a negated one is an AND of the negated member conditions; `null`, `''` and
   `|exists: false` need every member empty, as UDM search treats the alias. A value list is written once per member.
   On those members, a list with a value that is empty, made only of `*`, or without wildcards and containing a
-  regular expression character (`.`, `+`, `^`, `$`, `[`, `]`, `(`, `)`, `{`, `}`, `|`) is written value by value;
-  any other list stays one list per member. The `default` format keeps the alias, which UDM search accepts. See
+  regular expression character (`.`, `+`, `^`, `$`, `[`, `]`, `(`, `)`, `{`, `}`, `|`), or has a placeholder no
+  pipeline replaced (which gets pySigma's placeholder error either way), is written value by value; any other list
+  stays one list per member. The `default` format keeps the alias, which UDM search accepts. See
   [Grouped fields](https://github.com/seanthegeek/pySigma-backend-google-secops/blob/main/docs/grouped-fields.md).
 - `grouped.<alias>` (for example `grouped.hash` in a rule's detection or `fields`) is read as the grouped field
   `<alias>` in both formats, because SecOps accepts `grouped.hash` but finds no events with it
@@ -145,7 +146,10 @@ by AttackIQ as `pysigma-backend-secops`.
 - A YARA-L rule longer than 1,000,000 characters, the most SecOps accepts in one rule, raises
   `SigmaFeatureNotSupportedByBackendError`, because SecOps would reject it. The message suggests putting long value
   lists in a SecOps data table and looking them up with `in %table.column`
-  ([Google's syntax page](https://docs.cloud.google.com/chronicle/docs/yara-l/reference-list-syntax)). See
+  ([Google's syntax page](https://docs.cloud.google.com/chronicle/docs/yara-l/reference-list-syntax)). Whether SecOps
+  counts characters or UTF-8 bytes is unverified
+  ([#55](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/55), M7), and the backend counts
+  characters. See
   [Limitations](https://github.com/seanthegeek/pySigma-backend-google-secops/blob/main/docs/limitations.md).
 - `not` was dropped, or applied to the wrong part of a condition, in many rule shapes, so the query matched events
   the rule excludes. 1.0.0 did the same

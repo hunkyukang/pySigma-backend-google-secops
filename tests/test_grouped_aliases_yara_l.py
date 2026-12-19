@@ -4,7 +4,7 @@ A YARA-L rule has no field for a grouped alias: on a SecOps tenant $event1.hash 
 $event1.grouped.hash compiles but finds no events (#55, G8 and G9). So in YARA-L the backend writes a condition on an
 alias as the same condition on each member field from the schema's GroupedFields: an OR for a value any member may
 match, and for null, an empty string and exists: false an AND, which is what UDM search gives the alias (#55, U2, U3
-and T2). The default format keeps the bare alias, which UDM search accepts (U1).
+and M2). The default format keeps the bare alias, which UDM search accepts (U1).
 
 The expected text is built from those rules (the helpers below), not copied from the backend's output.
 """

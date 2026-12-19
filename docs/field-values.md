@@ -135,7 +135,7 @@ field mapped to the grouped field `hash` (`Hashes`, `md5`, `sha1`, `sha256`, `sh
 - `MD5=`, `SHA1=`, `SHA256=` and `IMPHASH=`, in any case, are removed, and the wildcards that `|contains`,
   `|startswith` and `|endswith` add are kept. Any other `ALGO=` prefix, such as `SHA512=`, is an error that names
   the algorithm, because UDM has no field for that digest. So is a value with nothing after its prefix. The Sigma
-  field `sha512` still maps to `hash`, so its values are compared with fields that hold MD5, SHA1 and SHA256 digests
+  field `sha512` maps to `hash`, so its values are compared with fields that hold MD5, SHA1 and SHA256 digests
   ([#158](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/158)).
 - `ALGO|value` keeps the part after the last `|`, whatever the text before it.
 - An `IMPHASH` value goes to `target.process.file.file_metadata.pe.import_hash`, as do the values of the Sigma
@@ -145,9 +145,10 @@ field mapped to the grouped field `hash` (`Hashes`, `md5`, `sha1`, `sha256`, `sh
   grouped field `hash` has no import hash member. That isn't checked on a tenant yet
   ([#55](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/55)). A list that mixes import hashes
   with other hashes becomes two conditions joined with `OR` (with `|all`, joined with `AND`; negated, the other way
-  round). On `imphash` and `Imphash` the prefixes are removed as on `Hashes`: `IMPHASH=`, and with `|` any text before
-  the last `|`, without an error. A prefix that names MD5, SHA1 or SHA256, with `=` or `|`, is an error, because the
-  field holds only import hashes, and so is any other `ALGO=` prefix, as on `Hashes`.
+  round). On `imphash` and `Imphash` the prefixes are removed as on `Hashes`: `IMPHASH=`, and with `|` the text before
+  the last `|`, which is removed without an error unless it names MD5, SHA1 or SHA256. A prefix that names MD5, SHA1
+  or SHA256, with `=` or `|`, is an error, because the field holds only import hashes, and so is any other `ALGO=`
+  prefix, as on `Hashes`.
 - A regular expression (`|re`), a number, `null` and `|exists` are left as they are, and so are the values of
   `|windash` and `|base64offset`, which keep their prefix: `Hashes|windash: 'MD5=-abc'` is compared with
   `"MD5=-abc"`, and `|base64offset` encodes the prefix with the rest.

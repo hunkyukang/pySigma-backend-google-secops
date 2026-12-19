@@ -12,7 +12,7 @@ Google's WINDOWS_SYSMON parser page
 (https://docs.cloud.google.com/chronicle/docs/ingestion/default-parsers/windows-sysmon) says: "The KV filter is used
 to extract the IMPHASH from the Hashes log field. IMPHASH extracted field is mapped to the
 target.process.file.file_metadata.pe.import_hash UDM field." The grouped ``hash`` field has no import hash member, so
-an import hash value goes to ``IMPORT_HASH_FIELD`` instead (not yet checked on a tenant, #55 T6).
+an import hash value goes to ``IMPORT_HASH_FIELD`` instead (not yet checked on a tenant, #55 M6).
 """
 
 from sigma.types import SigmaString

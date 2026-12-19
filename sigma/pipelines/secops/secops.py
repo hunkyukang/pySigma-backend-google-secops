@@ -11,6 +11,7 @@ from sigma.processing.transformations import (
     FieldMappingTransformation,
 )
 
+from .hashes import IMPORT_HASH_FIELD
 from .mappings import enum_mappings, get_field_mappings
 from .postprocessing import PrependMetadataPostprocessingTransformation
 from .transformations import (
@@ -109,7 +110,7 @@ def _remove_hash_algo_from_hashes_proc_item() -> ProcessingItem:
         identifier="secops_remove_hash_algo_from_hashes",
         transformation=RemoveHashAlgoFromValueTransformation(),
         field_name_conditions=[
-            IncludeFieldCondition(["hash"]),
+            IncludeFieldCondition(["hash", IMPORT_HASH_FIELD]),
         ],
     )
 

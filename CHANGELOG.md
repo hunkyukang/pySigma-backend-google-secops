@@ -129,8 +129,10 @@ by AttackIQ as `pysigma-backend-secops`.
   `hash = /^abc/ nocase` ([#15](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/15)). An
   IMPHASH value, and the values of the Sigma fields `imphash` and `Imphash`, are searched for in
   `target.process.file.file_metadata.pe.import_hash`, where Google's WINDOWS_SYSMON parser puts the import hash, in
-  both formats; 1.0.0 mapped `imphash` to `hash` and rejected `Imphash`. Any other `ALGO=` prefix, and a value with
-  nothing after its prefix, raise `SigmaFeatureNotSupportedByBackendError`. The Sigma field `sha512` still maps to
+  both formats, with an `IMPHASH=` or `IMPHASH|` prefix removed there too; 1.0.0 mapped `imphash` to `hash` and
+  rejected `Imphash`. On `imphash` and `Imphash`, a prefix that names MD5, SHA1 or SHA256 raises
+  `SigmaFeatureNotSupportedByBackendError`. Any other `ALGO=` prefix, and a value with
+  nothing after its prefix, raise `SigmaFeatureNotSupportedByBackendError`. The Sigma field `sha512` maps to
   `hash` ([#158](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/158)). In YARA-L a hash is
   compared only with the members for its algorithm (from its prefix, or from its length when it is 32, 40 or 64 hex
   digits without wildcards), and with all 13 members otherwise. A `|re` pattern on a hash field is a regular

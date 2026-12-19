@@ -145,8 +145,12 @@ field mapped to the grouped field `hash` (`Hashes`, `md5`, `sha1`, `sha256`, `sh
   grouped field `hash` has no import hash member. That isn't checked on a tenant yet
   ([#55](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/55)). A list that mixes import hashes
   with other hashes becomes two conditions joined with `OR` (with `|all`, joined with `AND`; negated, the other way
-  round).
-- A regular expression (`|re`), a number, `null` and `|exists` are left as they are.
+  round). On `imphash` and `Imphash` the prefixes are removed as on `Hashes`: `IMPHASH=`, and with `|` any text before
+  the last `|`, without an error. A prefix that names MD5, SHA1 or SHA256, with `=` or `|`, is an error, because the
+  field holds only import hashes, and so is any other `ALGO=` prefix, as on `Hashes`.
+- A regular expression (`|re`), a number, `null` and `|exists` are left as they are, and so are the values of
+  `|windash` and `|base64offset`, which keep their prefix: `Hashes|windash: 'MD5=-abc'` is compared with
+  `"MD5=-abc"`, and `|base64offset` encodes the prefix with the rest.
 
 In YARA-L, the prefix also chooses the members of `hash` the value is compared with: `MD5=` the four `md5` fields,
 `SHA1=` the four `sha1` fields and `SHA256=` the five `sha256` fields. A value without a prefix of only hexadecimal

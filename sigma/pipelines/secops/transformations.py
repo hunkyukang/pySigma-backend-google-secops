@@ -84,7 +84,7 @@ def _shown(text: str) -> str:
     return repr(text) if len(text) <= _SHOWN_CHARACTERS else repr(text[:_SHOWN_CHARACTERS]) + "..."
 
 
-def _stripped_hash_value(value: SigmaString, source: SigmaRuleLocation | None) -> SigmaString:
+def _stripped_hash_value(value: SigmaString, source: SigmaRuleLocation | None, import_hash: bool) -> SigmaString:
     """value without its algorithm prefix, with the algorithm recorded on it; value itself when it has no prefix.
 
     Wildcards in front of the prefix (from |contains or |endswith) and everything after it are kept, as are
@@ -97,7 +97,11 @@ def _stripped_hash_value(value: SigmaString, source: SigmaRuleLocation | None) -
       SigmaFeatureNotSupportedByBackendError naming them: UDM has no field for that algorithm's digest, so the
       value could never match.
 
-    A value with no text left after the prefix raises too, because only wildcards would be left to write.
+    A value with no text left after the prefix raises too, because only wildcards would be left to write; a
+    placeholder (|expand) counts as text, because a later step fills it in.
+
+    import_hash is true for a value of IMPORT_HASH_FIELD, which holds only import hashes: there a prefix that names
+    MD5, SHA1 or SHA256 raises too, because that digest is never kept in the field.
     """
     parts = list(value.s)
     lead = 0
@@ -134,6 +138,12 @@ def _stripped_hash_value(value: SigmaString, source: SigmaRuleLocation | None) -
             changed = True
     if not changed:
         return value
+    if import_hash and algorithm is not None and algorithm != IMPHASH:
+        raise SigmaFeatureNotSupportedByBackendError(
+            f"The hash value {_shown(str(value))} names the algorithm {algorithm.upper()!r}, but its field, "
+            f"{IMPORT_HASH_FIELD}, holds only import hashes (IMPHASH)",
+            source=source,
+        )
     # A placeholder (|expand) stands for text that a later step fills in, so it counts as something to search for.
     if not any(isinstance(part, str | Placeholder) for part in parts):
         raise SigmaFeatureNotSupportedByBackendError(
@@ -155,7 +165,9 @@ class RemoveHashAlgoFromValueTransformation(DetectionItemTransformation):
     sha1, sha256 and sha512 (and grouped.hash, which an earlier step renames to hash). Each string value
     goes through _stripped_hash_value, which removes ALGO|value and ALGO=value prefixes, records MD5, SHA1, SHA256
     and IMPHASH on the value (hashes.py) and rejects any other ALGO= prefix. Values that aren't strings (a |re
-    pattern, a number, null, exists) are left as they are.
+    pattern, a number, null, exists, and the expansions of |windash and |base64offset) are left as they are, so an
+    expansion keeps its prefix: Hashes|windash: 'MD5=-abc' is compared with "MD5=-abc", and |base64offset encodes
+    the prefix with the rest.
 
     A value recorded as IMPHASH goes to the field IMPORT_HASH_FIELD (hashes.py), because Google's WINDOWS_SYSMON
     parser writes the IMPHASH value of Hashes there and the hash alias has no import hash member (#110). When
@@ -165,14 +177,19 @@ class RemoveHashAlgoFromValueTransformation(DetectionItemTransformation):
     other way round when the item is negated (|neq), since NOT (a OR b) is (NOT a) AND (NOT b). This step decides
     where an IMPHASH= value goes, in both output formats; the field mappings send the Sigma fields imphash and
     Imphash to the same field (mappings.py).
+
+    The pipeline also applies this to IMPORT_HASH_FIELD itself (where imphash and Imphash are mapped, or written
+    directly). There an IMPHASH= or IMPHASH| prefix is removed, a prefix that names MD5, SHA1 or SHA256 raises
+    SigmaFeatureNotSupportedByBackendError, and the item keeps its field.
     """
 
     def apply_detection_item(self, detection_item: SigmaDetectionItem) -> SigmaDetection | None:
+        import_hash = detection_item.field == IMPORT_HASH_FIELD
         values: list[SigmaType] = []
         modified = False
         for value in detection_item.value:
             if isinstance(value, SigmaString):
-                stripped = _stripped_hash_value(value, detection_item.source)
+                stripped = _stripped_hash_value(value, detection_item.source, import_hash)
                 modified = modified or stripped is not value
                 values.append(stripped)
             else:
@@ -181,7 +198,7 @@ class RemoveHashAlgoFromValueTransformation(DetectionItemTransformation):
             return None
         imphashes = [value for value in values if hash_algorithm(value) == IMPHASH]
         others = [value for value in values if hash_algorithm(value) != IMPHASH]
-        if imphashes and others:
+        if imphashes and others and not import_hash:
             linking = detection_item.value_linking
             if detection_item.negated:
                 linking = ConditionOR if linking is ConditionAND else ConditionAND

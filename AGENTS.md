@@ -246,7 +246,9 @@ npx -y markdownlint-cli@0.45.0 --disable MD013 -- *.md docs
      (`target.process.file.file_metadata.pe.import_hash`, from Google's WINDOWS_SYSMON parser page; #55 T6): an item
      of only import hashes is renamed, and a mixed one is split in two, joined with OR (AND for `|all`, swapped for
      `|neq`). This step decides where an `IMPHASH=` value goes, in both formats; the field mappings (step 4) send
-     the Sigma fields `imphash` and `Imphash` to the same field.
+     the Sigma fields `imphash` and `Imphash` to the same field. The step also runs on `IMPORT_HASH_FIELD` itself,
+     where it removes an `IMPHASH=` or `IMPHASH|` prefix, rejects a prefix naming MD5, SHA1 or SHA256 (and any
+     unknown `ALGO=`), and never moves or splits the item.
 
   When `prepend_metadata` is true (the default), a postprocessing step adds `metadata.event_type = ...` in front of
   each query, joined to it with AND: `metadata.event_type = "PROCESS_LAUNCH" AND <query>`. Several event types are

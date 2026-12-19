@@ -109,6 +109,12 @@ def test_a_split_imphash_condition_is_negated_by_de_morgan(condition: str, query
         ("Hashes: 12345678", 'hash = "12345678" nocase'),
         ("Hashes: null", 'hash = ""'),
         ("Hashes|exists: true", 'hash != ""'),
+        # An expansion isn't a string: each of its values keeps the prefix.
+        (
+            "Hashes|windash: 'MD5=-abc'",
+            '(hash = "MD5=-abc" nocase OR hash = "MD5=/abc" nocase OR hash = "MD5=\u2013abc" nocase OR '
+            'hash = "MD5=\u2014abc" nocase OR hash = "MD5=\u2015abc" nocase)',
+        ),
     ],
 )
 def test_other_values_keep_their_meaning(detection: str, query: str):
@@ -257,6 +263,7 @@ def test_an_error_repeats_at_most_64_characters_of_the_value(value: str, message
 
 @pytest.mark.parametrize("value", ["'SHA512=aa'", "'MD5='"])
 def test_a_rejected_hash_value_names_the_rule_file(tmp_path: Path, value: str):
+    # As for the backend's errors, pySigma 2.5.0 fills in the same file for an error raised without a location.
     path = tmp_path / "rule.yml"
     path.write_text(RULE.format(detection=f"Hashes: {value}", condition="sel"), encoding="utf-8")
     with pytest.raises(SigmaFeatureNotSupportedByBackendError) as error:
@@ -304,3 +311,57 @@ def test_an_algorithm_is_read_only_from_a_string_and_only_a_known_one():
     assert hash_algorithm(_NotAString()) is None
     assert hash_algorithm(with_hash_algorithm(SigmaString("aa"), "sha512")) is None
     assert hash_algorithm(SigmaString("aa")) is None
+
+
+YARA_L_IMPORT_HASH = (
+    'rule hash_values {{\n  meta:\n    rule_name = "Hash values"\n    status = "test"\n\n  events:\n'
+    '    $event1.metadata.event_type = "PROCESS_LAUNCH"\n'
+    "    $event1.{line}\n\n  condition:\n    $event1\n}}"
+)
+
+
+@pytest.mark.parametrize(
+    ("detection", "line"),
+    [
+        ("Imphash: 'IMPHASH=ABC'", f'{IMPORT_HASH} = "ABC" nocase'),
+        ("imphash: 'IMPHASH|ABC'", f'{IMPORT_HASH} = "ABC" nocase'),
+        ("imphash|contains: 'imphash=abc'", f"{IMPORT_HASH} = /abc/ nocase"),
+        # The values stay together on the field: a value without a prefix is an import hash there too.
+        ("Imphash: ['IMPHASH=aa', 'bb']", f"{IMPORT_HASH} = /aa|bb/ nocase"),
+        ("Imphash: 'ABC'", f'{IMPORT_HASH} = "ABC" nocase'),
+        # As on Hashes, any other text before the last "|" is removed without an error.
+        ("imphash: 'FOO|abc'", f'{IMPORT_HASH} = "abc" nocase'),
+    ],
+)
+@pytest.mark.parametrize("output_format", ["default", "yara_l"])
+def test_an_imphash_prefix_is_removed_on_the_import_hash_field(detection: str, line: str, output_format: str):
+    expected = PREFIX + line if output_format == "default" else YARA_L_IMPORT_HASH.format(line=line)
+    assert _convert(detection, output_format=output_format) == expected
+
+
+@pytest.mark.parametrize(
+    ("detection", "message"),
+    [
+        (
+            "Imphash: 'MD5=abc'",
+            "The hash value 'MD5=abc' names the algorithm 'MD5', but its field, "
+            f"{IMPORT_HASH}, holds only import hashes (IMPHASH)",
+        ),
+        (
+            "imphash: 'sha1|abc'",
+            "The hash value 'sha1|abc' names the algorithm 'SHA1', but its field, "
+            f"{IMPORT_HASH}, holds only import hashes (IMPHASH)",
+        ),
+        (
+            "Imphash: 'SHA512=abc'",
+            "The hash value 'SHA512=abc' names the algorithm 'SHA512', which the SecOps backend can't search for: UDM "
+            "keeps MD5, SHA1 and SHA256 digests in the hash fields and the import hash (IMPHASH) in "
+            "target.process.file.file_metadata.pe.import_hash",
+        ),
+    ],
+)
+@pytest.mark.parametrize("output_format", ["default", "yara_l"])
+def test_another_algorithm_on_the_import_hash_field_is_rejected(detection: str, message: str, output_format: str):
+    with pytest.raises(SigmaFeatureNotSupportedByBackendError) as error:
+        _convert(detection, output_format=output_format)
+    assert str(error.value) == message

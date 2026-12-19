@@ -98,12 +98,32 @@ def test_each_value_of_a_list_is_anchored_and_escaped(shape: str, output_format:
 
 @pytest.mark.parametrize("shape", SHAPES)
 def test_a_value_in_a_list_is_written_as_it_is_alone(shape: str):
-    # A single value with wildcards is written as a regular expression of its own, through the same helpers; its
-    # pattern is the value's part of the list. (A single value without wildcards is a quoted string instead.)
     key, values, field, patterns = SHAPES[shape]
+    # The list itself is made of exactly those alternatives, in order.
+    assert _convert(key, values, "sel") == _expected(f"{field} = /{'|'.join(patterns)}/ nocase", "default")
+    asserted = 0
     for value, pattern in zip(values, patterns, strict=True):
+        alone = _convert(key, [value], "sel")
         if "|" in key or (isinstance(value, str) and ("*" in value or "?" in value)):
-            assert _convert(key, [value], "sel") == _expected(f"{field} = /{pattern}/ nocase", "default")
+            # A single value with wildcards is a regular expression of its own, through the same helpers; its
+            # pattern is the value's part of the list.
+            assert alone == _expected(f"{field} = /{pattern}/ nocase", "default")
+        else:
+            # A single value without wildcards is a quoted string; the list's alternative for it is that text,
+            # escaped as a regular expression and anchored at both ends.
+            text = str(value)
+            assert alone == _expected(f'{field} = "{text.replace(chr(92), chr(92) * 2)}" nocase', "default")
+            assert pattern == _escaped(text)
+        asserted += 1
+    assert asserted == len(values)
+
+
+def _escaped(text: str) -> str:
+    """The anchored regular expression a list writes for a value without wildcards, built independently."""
+    out = ""
+    for character in text:
+        out += "\\" + character if character in "\\.+*?^$()[]{}|/" else character
+    return "^" + out + "$"
 
 
 # Values that tell an anchored, escaped list from the old unanchored, unescaped one: each list value inside a longer

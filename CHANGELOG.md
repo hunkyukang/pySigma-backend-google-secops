@@ -191,8 +191,8 @@ by AttackIQ as `pysigma-backend-secops`.
   [#151](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/151)).
   A condition that a pipeline removes (for example with pySigma's `DropDetectionItemTransformation`) is left out of
   the query whether or not it is negated, as pySigma's base backend does, and so is an `and` or `or` whose
-  conditions were all removed. Negated value lists keep the text they had (one `!=` regular expression per value,
-  joined with AND). A SecOps tenant accepts `NOT` in front of `net.ip_in_range_cidr(...)` in UDM search and
+  conditions were all removed. A negated value list is one `!=` regular expression per value, joined
+  with AND. A SecOps tenant accepts `NOT` in front of `net.ip_in_range_cidr(...)` in UDM search and
   YARA-L ([#55](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/55)). On a field that holds
   several values, UDM search reads `!=` as "no element matches", as Sigma does; whether a YARA-L rule does is
   unchecked ([#75](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/75)).

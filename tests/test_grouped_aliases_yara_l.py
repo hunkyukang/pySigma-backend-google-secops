@@ -305,11 +305,9 @@ EXACT_ABC = (_any('{m} = "abc" nocase'), _none('{m} != "abc" nocase'))
         ),
     ],
 )
-def test_a_list_with_a_value_that_can_match_an_empty_string_is_written_value_by_value(
-    sel: str, parts: list[tuple[str, str]]
-):
-    # In one regular expression, a value whose pattern matches the empty string ('' and '*' give an empty one)
-    # would match every value. So each value is written by itself, in its own form.
+def test_a_list_with_an_empty_or_only_wildcard_value_is_written_value_by_value(sel: str, parts: list[tuple[str, str]]):
+    # On an alias, '' means that no member is set, which "^$" on each member doesn't say, and a value made only of
+    # '*' has no text to anchor (it is "^"). So each value is written by itself, in its own form.
     assert _yara_l(sel) == _rule_text("(" + " OR ".join(positive for positive, _ in parts) + ")")
     assert _yara_l(sel, "not sel") == _rule_text(" AND ".join(negated for _, negated in parts))
 

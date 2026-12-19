@@ -845,7 +845,7 @@ class SecOpsBackend(TextQueryBackend):
 
         This is a branch of _field_condition, not an entry in _TYPED_WRITERS: a "string" entry would make
         decide_convert_condition_as_in_expression send every string list down the one-comparison-per-value path,
-        which changes the output of lists (#28, #18). Here only a single number is handled; a list of numbers keeps
+        taking string lists off the list writers. Here only a single number is handled; a list of numbers keeps
         the list writers. A grouped field whose members are all strings (value_kind says "string") takes this
         branch too. Negation stays in _field_written, which writes the opposite operator.
 
@@ -855,8 +855,8 @@ class SecOpsBackend(TextQueryBackend):
         _sigma_number_text), and a float that Python writes in exponent form (1e-07). Other spellings are changed
         before the backend sees them, and the backend can't tell: pySigma reads 10.0 as the whole number 10, and the
         YAML loader reads 0443 as 291, 0x10 as 16, 1_000 as 1000 and 1.0e+30 as all its digits. Quote such values.
-        These checks don't reach a list of numbers, which keeps the list writers (#28): EventID: [9007199254740993, 1]
-        is still written /9007199254740992.0|1/ nocase.
+        These checks don't reach a list of numbers, which keeps the list writers: EventID: [9007199254740993, 1]
+        is still written /^9007199254740992\\.0$|^1$/ nocase.
         """
         value = cond.value
         source = getattr(cond, "source", None)
@@ -1553,7 +1553,7 @@ class SecOpsBackend(TextQueryBackend):
             return self._negation_of(cond.args[0], state)
         if isinstance(cond, ConditionAND | ConditionOR):
             if self.decide_convert_condition_as_in_expression(cond, state):
-                # One "field = /a|b/ nocase" comparison, or one per member of a grouped alias in YARA-L.
+                # One "field = /^a$|^b$/ nocase" comparison, or one per member of a grouped alias in YARA-L.
                 return self._list_written(cond, state, negated=False)
             if isinstance(cond, ConditionAND):
                 return self._and_written(cond, state)
@@ -1661,13 +1661,14 @@ class SecOpsBackend(TextQueryBackend):
     def _list_written(self, cond: ConditionOR | ConditionAND, state: ConversionState, negated: bool) -> _Written:
         """Write a value list, or the opposite of one when negated is true.
 
-        On any field but a grouped alias in YARA-L, this is convert_condition_as_in_expression (field = /a|b/ nocase)
-        or, negated, convert_condition_as_in_not_expression ((field != /a/ nocase AND field != /b/ nocase)). On an
+        On any field but a grouped alias in YARA-L, this is convert_condition_as_in_expression
+        (field = /^a$|^b$/ nocase) or, negated, convert_condition_as_in_not_expression
+        ((field != /^a$/ nocase AND field != /^b$/ nocase)). On an
         alias in YARA-L (_member_fields), each member gets a list of the values routed to it (on hash, a value with a
         known algorithm goes only to that algorithm's members; any other value goes to every member): positive, the
-        members' lists joined with OR in parentheses, (m1 = /a|b/ nocase OR m2 = /a|b/ nocase); negated, the members'
-        negated lists joined with AND. So each value matches the way it does in the default format, with the same
-        limits of the list writers (#18, #28). None of these texts has an OR outside parentheses.
+        members' lists joined with OR in parentheses, (m1 = /^a$|^b$/ nocase OR m2 = /^a$|^b$/ nocase); negated,
+        the members' negated lists joined with AND. So each value matches the way it does in the default format:
+        each is anchored and escaped as it is alone. None of these texts has an OR outside parentheses.
         """
         first = cast(ConditionFieldEqualsValueExpression, cond.args[0])
         members = self._member_fields(first.field)
@@ -1851,7 +1852,8 @@ class SecOpsBackend(TextQueryBackend):
             value = SigmaString.from_str(str(value))
         pattern, leading, trailing = _regex_body(value)
         if not pattern and not leading:
-            # Only an empty string has no pattern and no leading "*"; one made only of "*" has both.
+            # Only an empty string has no pattern and no leading "*"; a value made only of "*" has no pattern
+            # either, but has a leading "*".
             return "^$"
         return _anchored(pattern, leading, trailing)
 

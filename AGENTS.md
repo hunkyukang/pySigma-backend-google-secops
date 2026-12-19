@@ -197,7 +197,9 @@ npx -y markdownlint-cli@0.45.0 --disable MD013 -- *.md docs
     another algorithm's field.
   - Rule length: `finalize_query_yara_l` rejects a finished YARA-L rule longer than `MAX_RULE_CHARACTERS`
     (1,000,000, in `yara_l_sections.py`) with `SigmaFeatureNotSupportedByBackendError`; a tenant rejected a longer
-    rule (#55, T3). The default format has no check.
+    rule (#55, T3). The message ends by suggesting a SecOps data table looked up with `in %table.column` for long
+    value lists (Google's reference list syntax page documents `in %data_table_name.column_name`); the backend
+    doesn't write such a lookup (#155). The default format has no check.
   - `output_format_processing_pipeline` adds the YARA-L pipeline when the `yara_l` format is requested.
   - It does not add the SecOps pipeline by itself (`requires_pipeline = True`). Callers pass
     `secops_udm_pipeline()`, or `-p secops_udm` in sigma-cli.

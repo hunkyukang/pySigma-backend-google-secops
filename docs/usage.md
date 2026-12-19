@@ -141,7 +141,8 @@ outside them:
 
 In the query, a grouped field such as `hash` or `user` is written as each of its member fields, because a YARA-L rule
 has no field for it (see [Grouped fields](grouped-fields.md)). A rule longer than 1,000,000 characters, which SecOps
-rejects, is an error (see [Google SecOps limitations](limitations.md)).
+rejects, is an error that suggests a SecOps data table for long value lists (see
+[Google SecOps limitations](limitations.md)).
 
 The sections come in this order: `meta:`, `events:`, `outcome:` and `condition:`, with a blank line between them.
 `outcome:` is left out when it would have no lines, and it is only written in YARA-L; the `default` format has no

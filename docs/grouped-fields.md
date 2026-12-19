@@ -92,4 +92,7 @@ never stored in another algorithm's field.
 Writing every member makes a rule longer: a condition on `hash` repeats its value up to 13 times. SecOps rejects a
 rule longer than 1,000,000 characters, so the backend rejects one too (see
 [Google SecOps limitations](limitations.md)). SigmaHQ's longest converted rule, `driver_load_win_vuln_drivers.yml`,
-is about 82% of that limit.
+is about 82% of that limit. For a longer list, put the values in a SecOps data table and look them up with
+`in %table.column`, as Google's
+[reference lists and data tables page](https://docs.cloud.google.com/chronicle/docs/yara-l/reference-list-syntax)
+describes.

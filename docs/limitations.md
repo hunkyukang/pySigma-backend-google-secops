@@ -18,7 +18,9 @@ around them.
   [service limits page](https://docs.cloud.google.com/chronicle/docs/reference/service-limits) doesn't list this
   limit; for a retrohunt it says "The combined text size of all rules must not exceed 1 MB." The backend rejects a
   longer YARA-L rule with an error, so sigma-cli's `-s` option skips it. The longest rules come from long value lists
-  and from [grouped fields](grouped-fields.md), which YARA-L writes as each of their members; writing a long list as
-  a data table lookup instead is
-  [#155](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/155). UDM search has no known limit, so
-  the default format has no check.
+  and from [grouped fields](grouped-fields.md), which YARA-L writes as each of their members. The error suggests
+  putting long value lists in a SecOps data table and looking them up with `in %table.column`, the syntax Google's
+  [reference lists and data tables page](https://docs.cloud.google.com/chronicle/docs/yara-l/reference-list-syntax)
+  documents (`$e.target.hostname in %data_table_name.column_name`). The backend doesn't write such a lookup itself
+  yet ([#155](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/155)). UDM search has no known
+  limit, so the default format has no check.

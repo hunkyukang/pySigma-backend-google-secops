@@ -143,7 +143,9 @@ by AttackIQ as `pysigma-backend-secops`.
   hash field converts; 1.0.0 failed with an `AttributeError`
   ([#95](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/95)).
 - A YARA-L rule longer than 1,000,000 characters, the most SecOps accepts in one rule, raises
-  `SigmaFeatureNotSupportedByBackendError`, because SecOps would reject it. See
+  `SigmaFeatureNotSupportedByBackendError`, because SecOps would reject it. The message suggests putting long value
+  lists in a SecOps data table and looking them up with `in %table.column`
+  ([Google's syntax page](https://docs.cloud.google.com/chronicle/docs/yara-l/reference-list-syntax)). See
   [Limitations](https://github.com/seanthegeek/pySigma-backend-google-secops/blob/main/docs/limitations.md).
 - `not` was dropped, or applied to the wrong part of a condition, in many rule shapes, so the query matched events
   the rule excludes. 1.0.0 did the same

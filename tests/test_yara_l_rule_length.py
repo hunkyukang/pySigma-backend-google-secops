@@ -50,7 +50,8 @@ def test_a_rule_one_character_over_the_limit_is_rejected():
     with pytest.raises(SigmaFeatureNotSupportedByBackendError) as error:
         SecOpsBackend(secops_udm_pipeline()).convert(_rule(MAX_RULE_CHARACTERS + 1), "yara_l")
     assert str(error.value) == (
-        "The YARA-L rule is 1,000,001 characters long, more than the 1,000,000 characters SecOps accepts in a rule"
+        "The YARA-L rule is 1,000,001 characters long, more than the 1,000,000 characters SecOps accepts in a rule. "
+        "Put long value lists in a SecOps data table and look them up with in %table.column instead"
     )
 
 
@@ -58,7 +59,8 @@ def test_a_rule_over_the_limit_is_collected_with_collect_errors():
     backend = SecOpsBackend(secops_udm_pipeline(), collect_errors=True)
     assert backend.convert(_rule(MAX_RULE_CHARACTERS + 1), "yara_l") == []
     assert [str(error) for _, error in backend.errors] == [
-        "The YARA-L rule is 1,000,001 characters long, more than the 1,000,000 characters SecOps accepts in a rule"
+        "The YARA-L rule is 1,000,001 characters long, more than the 1,000,000 characters SecOps accepts in a rule. "
+        "Put long value lists in a SecOps data table and look them up with in %table.column instead"
     ]
 
 

@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+import sigma.backends.secops.secops as secops_backend_module
 from sigma.backends.secops import SecOpsBackend
 from sigma.collection import SigmaCollection
 from sigma.exceptions import SigmaRuleLocation, SigmaTransformationError
@@ -659,10 +660,12 @@ def test_tag_with_a_non_string_name_is_rejected(name, type_name):
     )
 
 
-def test_very_many_distinct_techniques_are_each_written_once():
+def test_very_many_distinct_techniques_are_each_written_once(monkeypatch: pytest.MonkeyPatch):
     """200,000 distinct techniques, each also repeated once: the output has each exactly once, in tag order.
     The de-duplication uses sets, so the time grows in proportion to the tag count, not its square; with
-    a list check, this many tags take minutes."""
+    a list check, this many tags take minutes. The rule is longer than SecOps accepts, so the backend's length
+    check is lifted for this test (tests/test_yara_l_rule_length.py covers it)."""
+    monkeypatch.setattr(secops_backend_module, "MAX_RULE_CHARACTERS", 10**9)
     count = 200_000
     ids = [f"t{i // 1000:04d}.{i % 1000:03d}" for i in range(count)]
     collection = _parse()

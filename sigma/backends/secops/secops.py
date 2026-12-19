@@ -37,9 +37,11 @@ from sigma.pipelines.secops.field_types import (
     value_type,
 )
 from sigma.pipelines.secops.grouping import clear_recorded_queries, record_query_without_bare_or
+from sigma.pipelines.secops.hashes import hash_algorithm
 from sigma.pipelines.secops.postprocessing import YaraLPostprocessingTransformation
 from sigma.pipelines.secops.quoting import _check_no_line_break, quoted_string
 from sigma.pipelines.secops.yara_l import yara_l_pipeline
+from sigma.pipelines.secops.yara_l_sections import MAX_RULE_CHARACTERS
 from sigma.policy.regex_engine import RE2RegexEngine
 from sigma.processing.pipeline import ProcessingPipeline
 from sigma.rule import SigmaRule
@@ -103,7 +105,9 @@ FIELD_NAME_PATTERN = re.compile(r"(?:\$[A-Za-z_][A-Za-z0-9_]*\.)?[A-Za-z_][A-Za-
 # For a single field condition (not a value list), _field_condition puts the written value into a
 # _Comparison, _BoolComparison, _AnyOf, _AllOf or _FunctionCall, whose text() adds only the checked field name,
 # fixed operators (AND and OR between the parts of an _AnyOf or _AllOf), the fixed literals true and false,
-# "nocase", and parentheses: around an _AnyOf or _AllOf, and "(NOT ...)" for a negated function call.
+# "nocase", and parentheses: around an _AnyOf or _AllOf, and "(NOT ...)" for a negated function call. In YARA-L a
+# condition on a grouped alias is an _AnyMember of those, one per member field from the schema, whose text() adds
+# only AND, OR and parentheses (#145).
 # Every pattern reaches the query through _regex_literal, the only code that adds the /
 # delimiters, and quoted strings and patterns are checked for line breaks (LINE_BREAK_CHARS in
 # quoting.py).
@@ -135,6 +139,17 @@ _REGEX_SPECIAL_CHARS = frozenset(".*+?^$[](){}\\|/")
 # Python's re can. This is pySigma's own RE2 wrapper (sigma/policy/regex_engine.py in pySigma 2.2.0),
 # which needs the google-re2 package that pySigma 2.2.0 depends on.
 _ENUM_PATTERN_ENGINE = RE2RegexEngine()
+
+# The regular expression special characters that convert_value_for_in_expression leaves as they are in a value without
+# wildcards (#28): _REGEX_SPECIAL_CHARS without "\", "*", "?" and "/", which it escapes. pySigma 2.5.0's
+# SigmaString.to_regex() escapes the same set as 2.2.0's. Besides "{" and "}" (a counted repetition such as a{0}) and
+# "]", it holds every printable ASCII character, other than the four escaped, that google-re2 1.1.20261208 doesn't read
+# as itself between two letters. In a value list on a grouped alias in YARA-L, a value without wildcards that contains
+# one of them is written by itself (SecOpsBackend._alias_list_value_written_alone), because its part of the list's
+# pattern could then match the empty string, as "a|" and "a{0}" do, or change the other values' parts. When any value
+# of a list is written by itself, the whole list is written value by value
+# (SecOpsBackend.decide_convert_condition_as_in_expression).
+_LIST_UNESCAPED_SPECIAL_CHARS = _REGEX_SPECIAL_CHARS - frozenset("\\*?/")
 
 # The only number text the backend writes on a numeric field (see SecOpsBackend._number_condition): a whole number
 # in ASCII decimal digits without a sign or leading zeros, and for a float or double field an optional "." and
@@ -325,6 +340,41 @@ class _FunctionCall:
 
     def text(self, negated: bool) -> str:
         return f"({self.not_token} {self.call})" if negated else self.call
+
+
+@dataclass(frozen=True)
+class _AnyMember:
+    """A condition on a grouped alias in YARA-L, written as the same condition on each of the alias's member fields.
+
+    UDM search searches every member field of a grouped alias such as hash or user, but a YARA-L rule has no such
+    field (#145): on a tenant $event1.hash doesn't compile, and $event1.grouped.hash compiles but finds no events
+    (#55, G8 and G9). parts are the member conditions, each written by _field_condition for its member.
+
+    - every is false for a condition that holds when any member matches: positive (p1 OR p2 ...) in its own
+      parentheses; negated p1' AND p2' ... without them, as a negated _AnyOf is written. In UDM search,
+      hash = "<sha256>" nocase finds the same events as an OR of its sha256 members (#55, U2), and user != "A" finds
+      events where no member equals A (U3).
+    - every is true for null, an empty string and exists: false, which hold when no member is set: positive
+      (p1 AND p2 ...), negated (p1' OR p2' ...), both in their own parentheses. In UDM search hostname = "" finds
+      events where every member is empty, and hostname != "" events where some member is set (#55, M2).
+
+    None of these texts has an OR outside parentheses.
+    """
+
+    parts: tuple[_Comparison | _BoolComparison | _AnyOf | _AllOf | _FunctionCall, ...]
+    every: bool
+
+    def text(self, negated: bool) -> str:
+        texts = [part.text(negated) for part in self.parts]
+        joined = (" AND " if self.every != negated else " OR ").join(texts)
+        return joined if negated and not self.every else f"({joined})"
+
+
+# The grouped alias whose values are routed to members by hash algorithm (SecOpsBackend._member_fields), the lengths
+# of the hex digests that tell an unprefixed value's algorithm, and the digits a hex digest is made of (ASCII only).
+_HASH_ALIAS = "hash"
+_HASH_LENGTHS = {32: "md5", 40: "sha1", 64: "sha256"}
+_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
 
 
 @dataclass(frozen=True)
@@ -611,6 +661,10 @@ class SecOpsBackend(TextQueryBackend):
         NotImplementedError instead of being written without its negation. A positive one is written as it is, and
         the backend can't tell whether it has an OR outside parentheses.
 
+        In YARA-L a grouped alias (such as $event1.hash) is written as an _AnyMember of the same condition on each of
+        its member fields (_member_condition, #145). The condition is first written for the alias itself, so a value
+        the backend rejects is rejected with the alias's name, in both output formats.
+
         An expansion (|windash, |base64offset) stands for an OR of its values. Positive, it is written as that OR,
         built here as a ConditionOR with no parent, so that, as with pySigma 2.2.0's
         convert_condition_field_eq_expansion, it has no parentheses of its own (#16). Negated, it is an AND of its
@@ -629,13 +683,95 @@ class SecOpsBackend(TextQueryBackend):
         # builds during conversion, such as one value of a windash expansion, has no "source" attribute.
         self._check_field_name(cond.field, source=source)
         condition = self._field_condition(cond, state)
-        if isinstance(condition, (_Comparison, _BoolComparison, _AnyOf, _AllOf, _FunctionCall)):
+        members = self._member_fields(cond.field, cond.value)
+        if members is not None:
+            condition = self._member_condition(cond, state, members)
+        if isinstance(condition, (_Comparison, _BoolComparison, _AnyOf, _AllOf, _FunctionCall, _AnyMember)):
             return _Written(condition.text(negated), "NOT" if negated else "", False)
         if negated:
             raise NotImplementedError(
                 f"A negated {type(cond.value).__name__} condition isn't supported by the SecOps backend"
             )
-        return _Written(condition, "", True)
+        # The members' query expressions are each in parentheses and joined with OR inside another pair, so that
+        # text has no OR outside parentheses; a query expression on any other field is text the backend can't read.
+        return _Written(condition, "", members is None)
+
+    def _member_fields(self, field: str, value: Any = None) -> tuple[str, ...] | None:
+        """The member fields a grouped alias stands for in a YARA-L rule, with the event variable in front, or None.
+
+        Only a name with an event variable in front ($event1.hash, which the yara_l pipeline writes) whose rest is a
+        key of the schema's GroupedFields has members; they are that key's list, in the schema's order. In the
+        default format a name has no event variable and the alias is written as it is: UDM search accepts it (#55,
+        U1), and a YARA-L rule doesn't (#145). Every other name gives None.
+
+        For the alias hash, a value whose algorithm _hash_value_algorithm finds goes only to the members for that
+        algorithm: those whose name ends in .md5, .sha1 or .sha256. This assumes a digest of one algorithm is never
+        kept in another algorithm's field. Any other value, or no value, goes to every member, as does a value whose
+        algorithm no member has.
+        """
+        if not field.startswith("$"):
+            return None
+        variable, _, name = field.partition(".")
+        members = self.udm_schema["GroupedFields"].get(name)
+        if members is None:
+            return None
+        if name == _HASH_ALIAS and value is not None:
+            algorithm = self._hash_value_algorithm(value)
+            routed = [member for member in members if member.rsplit(".", 1)[-1] == algorithm]
+            members = routed or members
+        return tuple(f"{variable}.{member}" for member in members)
+
+    @staticmethod
+    def _hash_value_algorithm(value: Any) -> str | None:
+        """The algorithm of a value on the alias hash: md5, sha1, sha256, or None when it can't be told.
+
+        It is the algorithm the pipeline's hash step recorded from an MD5=, SHA1= or SHA256= prefix (or ALGO|), and
+        otherwise, for a string without wildcards made only of hexadecimal digits, the algorithm whose digest has
+        its length: 32 for MD5, 40 for SHA1 and 64 for SHA256 (#110). A |re pattern, a value with wildcards and any
+        other length give None. A value the hash step didn't see, or that a later step rebuilt, has no recorded
+        algorithm and falls back to its length or to every member, which can only widen the search.
+        """
+        recorded = hash_algorithm(value)
+        if recorded is not None:
+            return recorded
+        if not isinstance(value, SigmaString) or not all(isinstance(part, str) for part in value.s):
+            return None
+        text = "".join(cast(list[str], value.s))
+        if not all(char in _HEX_DIGITS for char in text):
+            return None
+        return _HASH_LENGTHS.get(len(text))
+
+    @staticmethod
+    def _member_cond(cond: ConditionFieldEqualsValueExpression, member: str) -> ConditionFieldEqualsValueExpression:
+        """A copy of cond on the member field, with cond's value and source location."""
+        member_cond = ConditionFieldEqualsValueExpression(member, cond.value)
+        member_cond.source = getattr(cond, "source", None)
+        return member_cond
+
+    def _member_condition(
+        self,
+        cond: ConditionFieldEqualsValueExpression,
+        state: ConversionState,
+        members: tuple[str, ...],
+    ) -> _AnyMember | str:
+        """Write a condition on a grouped alias in YARA-L as the same condition on each member (see _AnyMember).
+
+        A query expression is text the backend can't take apart: each member's text is put in parentheses and they
+        are joined with OR, ((t1) OR (t2)), which can't be negated. Every other value gives an _AnyMember whose parts
+        come from _field_condition for each member (which writes every other value type itself, or raises), so a
+        member whose type has a writer in _TYPED_WRITERS gets that writer. null, an empty string and exists: false
+        hold when no member is set, and the others when any member matches (#55, M2).
+        """
+        value = cond.value
+        parts = [self._field_condition(self._member_cond(cond, member), state) for member in members]
+        if isinstance(value, SigmaQueryExpression):
+            return "(" + " OR ".join(f"({part})" for part in parts) + ")"
+        every = (
+            isinstance(value, SigmaNull)
+            or (isinstance(value, SigmaString) and not value.s)
+            or (isinstance(value, SigmaExists) and not value)
+        )
+        return _AnyMember(tuple(cast(Any, parts)), every)
 
     def _field_condition(
         self, cond: ConditionFieldEqualsValueExpression, state: ConversionState
@@ -775,12 +911,26 @@ class SecOpsBackend(TextQueryBackend):
     ) -> bool:
         """Decide whether to write an OR or AND of one field's values as one value list.
 
-        pySigma 2.2.0's version makes the decision for this backend's settings. On top of that, a list on a field whose
-        kind has a writer in _TYPED_WRITERS (an enum, numeric or bool field) is never written as a value list, because
-        the list writers write a regular expression, which SecOps rejects on an enum field (#79), on a numeric field
-        (#83) and on a bool field (#93). The OR or AND is written as its separate conditions instead, each through that
-        kind's writer. This method is the only way to the list writers: this backend's _written and _negation_of call
-        them only when it returns True.
+        pySigma 2.2.0's version makes the decision for this backend's settings. On top of that, the OR or AND is
+        written as its separate conditions, each through _field_written, in these cases:
+
+        - a value is a timestamp part, which _field_condition rejects;
+        - the field's kind has a writer in _TYPED_WRITERS (an enum, numeric or bool field), because the list writers
+          write a regular expression, which SecOps rejects on an enum field (#79), on a numeric field (#83) and on a
+          bool field (#93);
+        - on a grouped alias in YARA-L (_member_fields), which _list_written writes member by member: a member has a
+          kind in _TYPED_WRITERS, for the same reason;
+        - on a grouped alias in YARA-L, a value _alias_list_value_written_alone picks: one whose part of the list's
+          regular expression (what convert_value_for_in_expression writes for it) can match the empty string, such
+          as '', '*' and |contains: '', or that has a regular expression character left unescaped there. An
+          unanchored alternation with an alternative that matches the empty string matches every value, so the list
+          wouldn't mean what the value means on an alias (no member set, #55 M2), and a member left with only such
+          values (after hash routing) would get an empty pattern, which can't be written. When any value is picked,
+          the whole list is written value by value, each value in its own form (_member_condition); when none is,
+          each member gets one list.
+
+        This method is the only way to the list writers: this backend's _written and _negation_of call them only when
+        it returns True.
         """
         if not super().decide_convert_condition_as_in_expression(cond, state):
             return False
@@ -790,7 +940,48 @@ class SecOpsBackend(TextQueryBackend):
         # can reject the modifier before the list becomes a regular expression, also under NOT.
         if any(isinstance(arg.value, SigmaTimestampPart) for arg in args):
             return False
+        members = self._member_fields(args[0].field)
+        if members is not None and any(self._typed_field_type(member) is not None for member in members):
+            # A grouped alias in YARA-L is written member by member (_list_written); a member with a typed writer
+            # can't take a regular expression, so each value goes through _field_written instead.
+            return False
+        if members is not None and any(
+            self._alias_list_value_written_alone(cast(SigmaString | SigmaNumber, arg.value)) for arg in args
+        ):
+            return False
         return self._typed_field_type(args[0].field) is None
+
+    @staticmethod
+    def _alias_list_value_written_alone(value: SigmaString | SigmaNumber) -> bool:
+        """Whether a value of a value list on a grouped alias in YARA-L is written by itself, not in the list's
+        regular expression (see decide_convert_condition_as_in_expression).
+
+        The backend builds the list's pattern itself (convert_value_for_in_expression), so this is decided from the
+        value's parts, never by running a pattern:
+
+        - a value with wildcards becomes _regex_body's pattern, whose text is escaped, "*" is ".*" and "?" is ".".
+          It can match the empty string only when it has no text and no "?": an empty value or one made only of "*"
+          (such as '*' and |contains: ''). Such a value is written by itself;
+        - a value without wildcards keeps the regular expression characters in _LIST_UNESCAPED_SPECIAL_CHARS as they
+          are (#28), so one that contains any of them is written by itself, as is the empty string (M2 on #55). Any
+          other value matches only its own text;
+        - a value with a placeholder no pipeline replaced is written by itself, where its writer raises pySigma's
+          SigmaPlaceholderError.
+
+        A number is read as its text, as convert_value_for_in_expression reads it. When any value of a list gives True,
+        decide_convert_condition_as_in_expression writes the whole list value by value. Writing a value by itself is
+        always correct; a list with no such value stays in one list, which keeps a rule with a long list of hashes
+        short, against the length SecOps accepts (MAX_RULE_CHARACTERS).
+        """
+        if not isinstance(value, SigmaString):
+            value = SigmaString.from_str(str(value))
+        parts = value.s
+        if not all(isinstance(part, (str, SpecialChars)) for part in parts):
+            return True
+        if value.contains_special():
+            return not any(part == SpecialChars.WILDCARD_SINGLE or (isinstance(part, str) and part) for part in parts)
+        text = "".join(cast(list[str], parts))
+        return text == "" or any(character in _LIST_UNESCAPED_SPECIAL_CHARS for character in text)
 
     def _enum_condition(
         self, cond: ConditionFieldEqualsValueExpression, enum_type: UDMFieldType
@@ -1378,8 +1569,8 @@ class SecOpsBackend(TextQueryBackend):
             return self._negation_of(cond.args[0], state)
         if isinstance(cond, ConditionAND | ConditionOR):
             if self.decide_convert_condition_as_in_expression(cond, state):
-                # One "field = /a|b/ nocase" comparison.
-                return _Written(cast(str, self.convert_condition_as_in_expression(cond, state)), "", False)
+                # One "field = /a|b/ nocase" comparison, or one per member of a grouped alias in YARA-L.
+                return self._list_written(cond, state, negated=False)
             if isinstance(cond, ConditionAND):
                 return self._and_written(cond, state)
             return self._or_written(cond, state)
@@ -1476,12 +1667,49 @@ class SecOpsBackend(TextQueryBackend):
             )
         if isinstance(cond, ConditionOR):
             if self.decide_convert_condition_as_in_expression(cond, state):
-                return _Written(self.convert_condition_as_in_not_expression(cond, state), "NOT", False)
+                return self._list_written(cond, state, negated=True)
             return self._joined("AND", [self._negation_of(arg, state) for arg in cond.args])
         if isinstance(cond, ConditionAND):
             return self._joined("OR", [self._negation_of(arg, state) for arg in cond.args])
         # Only a condition type that pySigma 2.2.0 doesn't have gets here.
         raise NotImplementedError(f"A negated {type(cond).__name__} condition isn't supported by the SecOps backend")
+
+    def _list_written(self, cond: ConditionOR | ConditionAND, state: ConversionState, negated: bool) -> _Written:
+        """Write a value list, or the opposite of one when negated is true.
+
+        On any field but a grouped alias in YARA-L, this is convert_condition_as_in_expression (field = /a|b/ nocase)
+        or, negated, convert_condition_as_in_not_expression ((field != /a/ nocase AND field != /b/ nocase)). On an
+        alias in YARA-L (_member_fields), each member gets a list of the values routed to it (on hash, a value with a
+        known algorithm goes only to that algorithm's members; any other value goes to every member): positive, the
+        members' lists joined with OR in parentheses, (m1 = /a|b/ nocase OR m2 = /a|b/ nocase); negated, the members'
+        negated lists joined with AND. So each value matches the way it does in the default format, with the same
+        limits of the list writers (#18, #28). None of these texts has an OR outside parentheses.
+        """
+        first = cast(ConditionFieldEqualsValueExpression, cond.args[0])
+        members = self._member_fields(first.field)
+        if members is None:
+            if negated:
+                return _Written(self.convert_condition_as_in_not_expression(cond, state), "NOT", False)
+            return _Written(cast(str, self.convert_condition_as_in_expression(cond, state)), "", False)
+        self._check_field_name(first.field, source=getattr(first, "source", None))
+        args = cast(list[ConditionFieldEqualsValueExpression], cond.args)
+        # Each member gets the values routed to it (for hash, by algorithm, see _member_fields); a member no value
+        # is routed to is left out.
+        routed = [set(self._member_fields(arg.field, arg.value) or members) for arg in args]
+        pairs = list(zip(args, routed, strict=True))
+        lists = [
+            type(cond)([self._member_cond(arg, member) for arg, targets in pairs if member in targets])
+            for member in members
+            if any(member in targets for targets in routed)
+        ]
+        if negated:
+            return _Written(
+                " AND ".join(self.convert_condition_as_in_not_expression(member_list, state) for member_list in lists),
+                "NOT",
+                False,
+            )
+        texts = [cast(str, self.convert_condition_as_in_expression(member_list, state)) for member_list in lists]
+        return _Written("(" + " OR ".join(texts) + ")", "", False)
 
     def _grouped_in(self, operator: Literal["AND", "OR"], part: _Written) -> tuple[str, bool]:
         """The text of part, in parentheses where it is one argument of an AND or OR (operator), and its bare_or.
@@ -1684,6 +1912,17 @@ class SecOpsBackend(TextQueryBackend):
         """
         self.last_processing_pipeline.state["output_format"] = "yara_l"
         query = self.last_processing_pipeline.postprocess_query(rule, query)
+        if isinstance(query, str) and len(query) > MAX_RULE_CHARACTERS:
+            # SecOps rejects a longer rule (#55, M3). A grouped alias written as its members (#145) and long value
+            # lists make the largest rules, so the message points to a data table lookup, which Google documents
+            # for rules as "$e.target.hostname in %data_table_name.column_name"
+            # (https://docs.cloud.google.com/chronicle/docs/yara-l/reference-list-syntax). Writing one is #155.
+            raise SigmaFeatureNotSupportedByBackendError(
+                f"The YARA-L rule is {len(query):,} characters long, more than the {MAX_RULE_CHARACTERS:,} characters "
+                "SecOps accepts in a rule. Put long value lists in a SecOps data table and look them up with "
+                "`in %table.column` instead",
+                source=rule.source,
+            )
         return query
 
     def finalize_output_yara_l(self, queries: list[Any]) -> Any:

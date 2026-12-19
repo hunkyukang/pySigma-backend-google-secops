@@ -5,7 +5,13 @@ The query side reads the text of a default-format query: field comparisons (`=`,
 quoted string, a /regular expression/ or a whole number, an optional `nocase`, `net.ip_in_range_cidr(field, "net")`,
 `AND`, `OR`, `NOT` and parentheses, where NOT binds tighter than AND and AND tighter than OR (the order Google's
 YARA-L expressions page gives). Anything else in the query raises UnsupportedQuery, so a change to the backend's
-output syntax fails the tests instead of passing unchecked.
+output syntax fails the tests instead of passing unchecked. A field name may carry the YARA-L event variable
+`$event1.`, which both sides remove, so the text of a YARA-L events: line can be read too.
+
+A grouped alias (such as hash or user) stands for several member fields. The callers name the aliases they use and
+their members (`aliases`); events hold the members' values. On the Sigma side a condition on an alias holds when it
+holds for any member, except null, an empty string and exists: false, which hold when they hold for every member:
+the meaning UDM search gives an alias on a SecOps tenant (#55, U2, U3 and M2).
 """
 
 import ipaddress
@@ -125,18 +131,32 @@ def _sigma_string_matches(value: SigmaString, text: str, cased: bool) -> bool:
     return re.fullmatch(pattern, text, re.S | (0 if cased else re.I)) is not None
 
 
-def _leaf_matches(cond: ConditionFieldEqualsValueExpression, event: Event) -> bool:
-    value, actual = cond.value, event[cond.field]
+Aliases = dict[str, tuple[str, ...]]
+
+EVENT_VARIABLE = "$event1."
+
+
+def _leaf_matches(cond: ConditionFieldEqualsValueExpression, event: Event, aliases: Aliases) -> bool:
+    field, value = cond.field.removeprefix(EVENT_VARIABLE), cond.value
     if isinstance(value, SigmaExpansion):
-        return any(_leaf_matches(ConditionFieldEqualsValueExpression(cond.field, v), event) for v in value.values)
-    if UNSET_ENUM_NAMES.get(cond.field) == actual:
+        return any(_leaf_matches(ConditionFieldEqualsValueExpression(field, v), event, aliases) for v in value.values)
+    if field in aliases:
+        members = [ConditionFieldEqualsValueExpression(member, value) for member in aliases[field]]
+        unset = (
+            isinstance(value, SigmaNull)
+            or (isinstance(value, SigmaString) and not value.s)
+            or (isinstance(value, SigmaExists) and not value)
+        )
+        return (all if unset else any)(_leaf_matches(member, event, aliases) for member in members)
+    actual = event[field]
+    if UNSET_ENUM_NAMES.get(field) == actual:
         # The field may be unset (see UNSET_ENUM_NAMES).
         if isinstance(value, SigmaNull):
             return True
         if isinstance(value, SigmaExists):
             return not value
         return _value_matches(value, actual) or _value_matches(value, "")
-    if cond.field in UNSET_NUMBER_FIELDS and actual == 0:
+    if field in UNSET_NUMBER_FIELDS and actual == 0:
         # The field may be unset (see UNSET_NUMBER_FIELDS). A comparison treats it as unset, and a number as a real 0.
         if isinstance(value, SigmaNull) or (isinstance(value, SigmaString) and not value.s):
             return True
@@ -183,16 +203,17 @@ def _value_matches(value: object, actual: str | int) -> bool:
     raise TypeError(f"The evaluator has no meaning for {type(value).__name__}")
 
 
-def sigma_matches(cond: object, event: Event) -> bool:
-    """Whether the parsed Sigma condition is true for the event."""
+def sigma_matches(cond: object, event: Event, aliases: Aliases | None = None) -> bool:
+    """Whether the parsed Sigma condition is true for the event. aliases names the grouped aliases and their members."""
+    aliases = aliases or {}
     if isinstance(cond, ConditionAND):
-        return all(sigma_matches(arg, event) for arg in cond.args)
+        return all(sigma_matches(arg, event, aliases) for arg in cond.args)
     if isinstance(cond, ConditionOR):
-        return any(sigma_matches(arg, event) for arg in cond.args)
+        return any(sigma_matches(arg, event, aliases) for arg in cond.args)
     if isinstance(cond, ConditionNOT):
-        return not sigma_matches(cond.args[0], event)
+        return not sigma_matches(cond.args[0], event, aliases)
     if isinstance(cond, ConditionFieldEqualsValueExpression):
-        return _leaf_matches(cond, event)
+        return _leaf_matches(cond, event, aliases)
     raise TypeError(f"The evaluator has no meaning for {type(cond).__name__}")
 
 
@@ -201,8 +222,9 @@ _TOKEN = re.compile(
     (?P<lp>\()
     |(?P<rp>\))
     |(?P<kw>AND|OR|NOT)\b
-    |net\.ip_in_range_cidr\((?P<cf>[A-Za-z_][\w.]*),\ "(?P<cv>[^"]*)"\)
-    |(?P<f>[A-Za-z_][\w.]*)\ (?P<op>!=|<=|>=|=|<|>)\ (?P<v>"(?:[^"\\]|\\.)*"|/(?:[^/\\]|\\.)*/|-?\d+)(?P<nc>\ nocase)?
+    |net\.ip_in_range_cidr\((?P<cf>(?:\$event1\.)?[A-Za-z_][\w.]*),\ "(?P<cv>[^"]*)"\)
+    |(?P<f>(?:\$event1\.)?[A-Za-z_][\w.]*)
+    \ (?P<op>!=|<=|>=|=|<|>)\ (?P<v>"(?:[^"\\]|\\.)*"|/(?:[^/\\]|\\.)*/|-?\d+)(?P<nc>\ nocase)?
     )""",
     re.X,
 )
@@ -223,14 +245,17 @@ def _tokens(query: str) -> list[re.Match[str]]:
 
 def _compare(match: re.Match[str], event: Event) -> bool:
     if match["cf"]:
-        return ipaddress.ip_address(str(event[match["cf"]])) in ipaddress.ip_network(match["cv"])
-    actual, operator, literal, nocase = event[match["f"]], match["op"], match["v"], bool(match["nc"])
-    if literal == '""' and match["f"] in UNSET_ENUM_NAMES:
+        return ipaddress.ip_address(str(event[match["cf"].removeprefix(EVENT_VARIABLE)])) in ipaddress.ip_network(
+            match["cv"]
+        )
+    field = match["f"].removeprefix(EVENT_VARIABLE)
+    actual, operator, literal, nocase = event[field], match["op"], match["v"], bool(match["nc"])
+    if literal == '""' and field in UNSET_ENUM_NAMES:
         raise UnsupportedQuery(
             f'A comparison with "" on an enum field, which didn\'t compile for network.ip_protocol on a SecOps tenant '
             f"(#55): {match[0]!r}"
         )
-    if match["f"] in UNSET_NUMBER_FIELDS and literal[0] in '"/':
+    if field in UNSET_NUMBER_FIELDS and literal[0] in '"/':
         raise UnsupportedQuery(
             f"A quoted value or a regular expression on a numeric field, which SecOps rejects (#55, #83): {match[0]!r}"
         )
@@ -319,11 +344,13 @@ class Disagreement:
     rule_matches: bool
 
 
-def disagreements(tree: object, query: str, events: list[Event]) -> Iterator[Disagreement]:
-    """The events where the query and the Sigma condition tree (tree) differ."""
+def disagreements(
+    tree: object, query: str, events: list[Event], aliases: Aliases | None = None
+) -> Iterator[Disagreement]:
+    """The events where the query and the Sigma condition tree (tree) differ. aliases is as for sigma_matches."""
     evaluate = compile_query(query)
     for event in events:
-        expected = sigma_matches(tree, event)
+        expected = sigma_matches(tree, event, aliases)
         if evaluate(event) != expected:
             yield Disagreement(event, expected)
 

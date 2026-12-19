@@ -44,6 +44,9 @@ _UDM_SCHEMA: dict[str, Any] = json.loads(
 # description of these kinds against this set.
 _OUTCOME_FIELD_KINDS = frozenset({"string", "number", "enum"})
 
+# The part before a grouped alias in the UDM field list's spelling, grouped.hash (#148).
+_GROUPED_PREFIX = "grouped."
+
 # UDM event type names are upper-case letters, digits and underscores only.
 _EVENT_TYPE_NAME = re.compile(r"[A-Z0-9_]+")
 
@@ -244,6 +247,7 @@ class YaraLPostprocessingTransformation(QueryPostprocessingTransformation):
           A field whose variable name, with any "_2" suffix it would need, would be longer than
           MAX_VARIABLE_NAME_LENGTH is left out too. A field listed twice, or two Sigma fields mapped to one UDM
           field, give one line.
+          grouped.<alias> (such as grouped.hash) counts as the grouped field <alias> and is left out too (#148).
         - Google allows at most 20 outcome variables (MAX_OUTCOME_VARIABLES), $risk_score included, so fields
           after that are left out too.
 
@@ -260,6 +264,11 @@ class YaraLPostprocessingTransformation(QueryPostprocessingTransformation):
             name = strip_event_variable(str(item))
             field_type = udm_field_type(name, _UDM_SCHEMA)
             if name in seen or field_type is None or field_type.kind not in _OUTCOME_FIELD_KINDS:
+                continue
+            if name.startswith(_GROUPED_PREFIX) and name.removeprefix(_GROUPED_PREFIX) in _UDM_SCHEMA["GroupedFields"]:
+                # grouped.<alias> is a string field in the schema, but it finds no events on a tenant (#55, G8, G9).
+                # The secops_udm pipeline renames it to <alias> (#148), a grouped field; without that pipeline it is
+                # left out here as a grouped field is.
                 continue
             if not field_variable_fits(name, taken):
                 continue

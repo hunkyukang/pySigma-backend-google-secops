@@ -36,6 +36,12 @@ def _event_id(event_ids: str) -> str:
     return f"    selection:\n        EventID: {event_ids}\n{HOST}"
 
 
+def _any_member(alias: str, text: str) -> str:
+    """A grouped alias compared with a quoted text in YARA-L: the comparison on each member, joined with OR (#145)."""
+    members = SecOpsBackend.udm_schema["GroupedFields"][alias]
+    return "(" + " OR ".join(f'$event1.{member} = "{text}" nocase' for member in members) + ")"
+
+
 def _expected(event_types: list[str], query: str, yara_l_query: str) -> dict[str, list[str]]:
     """The whole output in both formats: `query` with the given event types in front, or alone when there are none.
 
@@ -400,7 +406,7 @@ CASES = {
             'metadata.product_event_type = /4|4624/ nocase AND principal.user.userid = "s" nocase'
             ' AND ip = "1.2.3.4" nocase',
             '$event1.metadata.product_event_type = /4|4624/ nocase AND $event1.principal.user.userid = "s" nocase'
-            ' AND $event1.ip = "1.2.3.4" nocase',
+            f" AND {_any_member('ip', '1.2.3.4')}",
         ),
     ),
     # Only the first top-level EventID item with a known value in a section counts for the field mappings, as on main:
@@ -418,7 +424,7 @@ CASES = {
             ' AND ip = "1.2.3.4" nocase',
             '$event1.metadata.product_event_type = "4688" nocase'
             ' AND $event1.metadata.product_event_type = "4624" nocase'
-            ' AND $event1.ip = "1.2.3.4" nocase',
+            f" AND {_any_member('ip', '1.2.3.4')}",
         ),
     ),
     # Windows-only categories (maintainer's decision on #63): no filter on other products or with no product; the
@@ -668,7 +674,7 @@ RULE_FILE = _rule(_category("file_event"), "    selection:\n        CommandLine:
 EXPECTED_A = _expected(
     ["PROCESS_LAUNCH"], "target.process.command_line = /x/ nocase", "$event1.target.process.command_line = /x/ nocase"
 )
-EXPECTED_B = _expected([], 'file_path = "foo.exe" nocase', '$event1.file_path = "foo.exe" nocase')
+EXPECTED_B = _expected([], 'file_path = "foo.exe" nocase', _any_member("file_path", "foo.exe"))
 
 
 @pytest.mark.parametrize("output_format", ["default", "yara_l"])

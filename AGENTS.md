@@ -166,6 +166,44 @@ npx -y markdownlint-cli@0.45.0 --disable MD013 -- *.md docs
     `decide_convert_condition_as_in_expression`, which
     returns False for every kind in the table. A grouped name such as `process_id` takes its members' shared kind
     (`value_type` and `value_kind` in `field_types.py`); in the bundled schema all members are strings.
+  - Grouped aliases in YARA-L (#145): a YARA-L rule has no field for a grouped alias such as `hash` or `user`
+    (`$event1.hash` doesn't compile, and `$event1.grouped.hash` compiles but finds no events, #55 G8 and G9).
+    `_member_fields` gives the alias's member fields from the schema's `GroupedFields`, with the event variable in
+    front, only for a name that carries one (`$event1.<alias>`); in the default format the bare alias is written, which
+    UDM search accepts (U1). `_field_written` first writes the condition for the alias itself (so a rejected value
+    names the alias in both formats), then `_member_condition` writes it for each member through `_field_condition`
+    and returns an `_AnyMember`: positive `(m1 ... OR m2 ...)`, negated an AND of the opposite conditions without
+    parentheses; for `null`, an empty string and `|exists: false` (`every`) positive `(m1 = "" AND m2 = "")`, negated
+    `(m1 != "" OR m2 != "")`, which is what UDM search gives the alias (U2, U3, M2). A query expression is
+    `((t1) OR (t2))` and still can't be negated. `_list_written` is the one place a value list is written: on an
+    alias in YARA-L each member gets its own list, joined with OR, and negated each member's negated list joined with
+    AND. On an alias in YARA-L, `decide_convert_condition_as_in_expression` (the one place that decides) keeps a
+    list off the list writers, so each value is written by itself through `_field_written`, in two cases: a member
+    has a kind in `_TYPED_WRITERS`, or `_alias_list_value_written_alone` picks a value. It decides from the value's
+    parts and never runs a pattern, and picks four kinds of value: a wildcard value with no text and no `?` (`'*'`,
+    `|contains: ''`), whose part of the list's regular expression matches the empty string; the empty value (M2); a
+    value without wildcards that contains a character in `_LIST_UNESCAPED_SPECIAL_CHARS` (`.+^$[](){}|`), which
+    `convert_value_for_in_expression` leaves unescaped (#28); and a value with a placeholder no pipeline replaced,
+    which gets pySigma's placeholder error either way. An empty-matching value would make the alternation match
+    every value and, after hash routing, could leave a member an empty pattern; by itself each value keeps its own
+    form. If any value in an alias list must be written by itself, the whole list is written value by value; otherwise
+    each member gets one list.
+    Elsewhere it also keeps a list off them for a timestamp part and for a field with a typed writer. None of these
+    texts has an OR outside parentheses. A negated every-form inside an OR gets a second pair of parentheses from
+    `_or_written`, as a negated `_AllOf` does.
+  - Hash routing (#110): on the alias `hash`, `_member_fields` sends a value only to the members for its algorithm
+    (`_hash_value_algorithm`): the one the pipeline recorded (`hash_algorithm` in `hashes.py`), or for a string of
+    only hex digits without wildcards, the one its length gives (32 MD5, 40 SHA1, 64 SHA256). Members are matched by
+    the last part of their name (`md5`, `sha1`, `sha256`). Any other value, or a value a later step rebuilt (which
+    loses the recorded algorithm), goes to all 13 members. This assumes a digest of one algorithm is never kept in
+    another algorithm's field.
+  - Rule length: `finalize_query_yara_l` rejects a finished YARA-L rule longer than `MAX_RULE_CHARACTERS`
+    (1,000,000, in `yara_l_sections.py`) with `SigmaFeatureNotSupportedByBackendError`; a tenant rejected a longer
+    rule (#55, M3); whether that limit counts characters or UTF-8 bytes is unverified (M7), and the backend counts
+    characters. The message ends by suggesting a SecOps data table looked up with `in %table.column` for long
+    value lists (Google's reference list syntax page documents `in %data_table_name.column_name`, and
+    `in regex %table.column` for regular expressions); the backend doesn't write such a lookup (#155). The default
+    format has no check.
   - `output_format_processing_pipeline` adds the YARA-L pipeline when the `yara_l` format is requested.
   - It does not add the SecOps pipeline by itself (`requires_pipeline = True`). Callers pass
     `secops_udm_pipeline()`, or `-p secops_udm` in sigma-cli.
@@ -179,7 +217,11 @@ npx -y markdownlint-cli@0.45.0 --disable MD013 -- *.md docs
   field (`FieldMappingTransformationBase.apply_detection_item` in pySigma 2.2.0's
   `sigma/processing/transformations/base.py` builds a `SigmaDetection` with `item_linking=ConditionOR`). A parser's
   pipeline is also where that parser's `metadata.log_type` filter belongs
-  ([#114](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/114)).
+  ([#114](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/114)). One exception, also the
+  maintainer's decision: in YARA-L the backend writes a grouped alias (`hash`, `user` and the others) as an OR of its
+  member fields. The alias is Google's own and that OR is what it means in UDM search (#55, U2); a rule has no field
+  for it (#145). This is how the backend writes an alias, not a mapping choice, and the default format keeps the
+  alias.
 - `sigma/pipelines/secops/secops.py`: `secops_udm_pipeline(prepend_metadata=True)`. In order, it:
   1. records the `prepend_metadata` option;
   2. sets the event types, from the log source and, for `product: windows` with `service: sysmon` or one of the
@@ -194,17 +236,34 @@ npx -y markdownlint-cli@0.45.0 --disable MD013 -- *.md docs
      `mappings.py`). Any other value is an error. A negated `EventType` is an error too, because several Sysmon
      words give one UDM type, so excluding one would exclude the others;
   4. maps Sigma field names to UDM fields;
-  5. checks field names against the UDM schema;
-  6. on a field whose name ends in `integrity_level_rid` (`IntegrityLevel`, or the UDM field written directly), turns
+  5. renames `grouped.<alias>` to `<alias>` for the eight aliases in both `TopLevelFields["grouped"]` and
+     `GroupedFields` (`GroupedAliasFieldNameTransformation`, #148): on a tenant `grouped.hash` is accepted but finds
+     no events (#55, U5, G8, G9). It covers detection fields, field references and `rule.fields`.
+     `grouped.namespace` is left as it is and the next step rejects it;
+  6. checks field names against the UDM schema;
+  7. on a field whose name ends in `integrity_level_rid` (`IntegrityLevel`, or the UDM field written directly), turns
      the six integrity level names and seven `S-1-16-` SIDs into the number UDM stores, ignoring case
      (`ConvertIntegrityLevelTransformation`, using `integrity_level_rids` in `mappings.py`), and writes names, SIDs,
      numbers and strings of plain digits that stand for the same number once (an exact whole number only; a float
      is never merged). `''`, `null`, `|exists` and comparisons go on to the numeric writer and are never merged; any
      other string is an error;
-  7. converts enum values;
-  8. in values of fields mapped to the UDM `hash` field (`Hashes`, `md5`, `sha1`, `sha256`, `sha512`, `imphash`),
-     keeps only the part after the last `|`. This turns `MD5|abc` into `abc`; values written as `ALGO=value`
-     are left as they are.
+  8. converts enum values;
+  9. in string values of the field `hash` (mapped from `Hashes`, `md5`, `sha1`, `sha256` and `sha512`, or written
+     as `hash` or `grouped.hash`), removes the algorithm prefix (`RemoveHashAlgoFromValueTransformation`,
+     #110), working on the value's parts so wildcards, `|cased` and escapes are kept (#15): `ALGO|value` keeps the
+     part after the last `|`, and `MD5=`, `SHA1=`, `SHA256=` and `IMPHASH=` (any case, after any leading `*`) are
+     removed. The algorithm (MD5, SHA1, SHA256 or IMPHASH, from either form) is recorded on the value as a plain
+     attribute (`with_hash_algorithm` in `hashes.py`). Any other `ALGO=` prefix, and a value with nothing left after
+     its prefix (a `|expand` placeholder counts as something after it), raise
+     `SigmaFeatureNotSupportedByBackendError`; the error repeats at most 64 characters of the value. The Sigma field
+     `sha512` maps to `hash` (#158). Values that aren't strings (`|re`, numbers, `null`,
+     `|exists`) are left alone (#87, #95). An IMPHASH value goes to `IMPORT_HASH_FIELD`
+     (`target.process.file.file_metadata.pe.import_hash`, from Google's WINDOWS_SYSMON parser page; #55 M6): an item
+     of only import hashes is renamed, and a mixed one is split in two, joined with OR (AND for `|all`, swapped for
+     `|neq`). This step decides where an `IMPHASH=` value goes, in both formats; the field mappings (step 4) send
+     the Sigma fields `imphash` and `Imphash` to the same field. The step also runs on `IMPORT_HASH_FIELD` itself,
+     where it removes an `IMPHASH=` or `IMPHASH|` prefix, rejects a prefix naming MD5, SHA1 or SHA256 (and any
+     unknown `ALGO=`), and never moves or splits the item.
 
   When `prepend_metadata` is true (the default), a postprocessing step adds `metadata.event_type = ...` in front of
   each query, joined to it with AND: `metadata.event_type = "PROCESS_LAUNCH" AND <query>`. Several event types are
@@ -265,14 +324,17 @@ npx -y markdownlint-cli@0.45.0 --disable MD013 -- *.md docs
     and so does every query when the steps run without this backend. `event_lines` rejects an empty line or one with
     a line break. The `$event1.` prefix inside the query isn't written here: it comes from the yara_l pipeline
     (`PrependEventVariableTransformation`, and `PrependMetadataPostprocessingTransformation` for the event-type
-    condition), and `EVENT_VARIABLE_PREFIX` in `field_types.py` holds the same text. It imports nothing from the
-    backend;
+    condition), and `EVENT_VARIABLE_PREFIX` in `field_types.py` holds the same text. `MAX_RULE_CHARACTERS` is the
+    longest rule SecOps accepts, which the backend checks. It imports nothing from the backend;
   - `quoting.py`: `quoted_string`, which writes text between double quotes for both the backend and the YARA-L
     `meta:` block, and `LINE_BREAK_CHARS`. It imports nothing from the backend, so the pipeline modules can use it;
   - `grouping.py`: the record of query texts the backend proved have no OR outside parentheses (#102): the name of
     the plain attribute on the rule that holds it (a `frozenset` of exact texts), `record_query_without_bare_or`, which
     the backend's `finish_query` calls, and `has_no_bare_or`, which the postprocessing steps call. Like `quoting.py`,
     it imports nothing from the backend;
+  - `hashes.py`: `IMPORT_HASH_FIELD`, `KNOWN_ALGORITHMS`, and `with_hash_algorithm` and `hash_algorithm`, which
+    record and read the algorithm of a hash value as a plain attribute of the value (#110). It imports nothing from
+    the backend;
   - `mappings.py`: field mappings, `sysmon_registry_event_types` and `integrity_level_rids` (the integrity level
     names and SIDs, with the numbers they stand for);
   - `event_types.py`: two separate decisions. `resolve_event_types` chooses the `metadata.event_type` filter from
@@ -410,9 +472,11 @@ third. Read the detail page, not only an overview, because overviews leave out e
     what `!=` means on a repeated field in a YARA-L rule
     ([#75](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/75)), whether UDM search's
     case-sensitivity toggle applies to a `/regex/` literal (#55), whether SecOps accepts the eight `meta:` keys
-    added in #101 (`related`, `name`, `taxonomy`, `status`, `license`, `modified`, `fields`, `scope`), and whether
+    added in #101 (`related`, `name`, `taxonomy`, `status`, `license`, `modified`, `fields`, `scope`), whether SecOps's
+    1,000,000 rule limit counts characters or UTF-8 bytes (M7 in #55; the backend counts characters, so a rule with
+    non-ASCII text could pass it and be rejected by SecOps if SecOps counts bytes), and whether
     an unparenthesised query line, with no `OR` outside parentheses, under an unparenthesised event-type line
-    compiles and gives the same results as the parenthesised form (#102; both tracked in #55).
+    compiles and gives the same results as the parenthesised form (#102; all tracked in #55).
   - Settled on a SecOps tenant (#55): `!=` with a `/regex/` literal works in UDM search and YARA-L; an unanchored
     regular expression matches anywhere in the value (a substring match); `\/` inside a `/regex/` literal is read as
     a plain `/`; `//` inside a double-quoted string doesn't start a comment; and rule names made of lower-case ASCII
@@ -422,6 +486,15 @@ third. Read the detail page, not only an overview, because overviews leave out e
     characters; in UDM search `NOT` binds tighter than `AND` and `OR`, and `!=` on a repeated field means "no element
     matches"; and in a YARA-L `events:` line, a single parenthesised comparison, `nocase` inside parentheses and
     several event types on one line followed by the query line all compile.
+  - Settled on a SecOps tenant for grouped aliases (#55): UDM search accepts the bare aliases (`hash`, `hostname`,
+    `user`, `ip`, `namespace`) with `=`, `!=`, a regular expression, `nocase`, `net.ip_in_range_cidr` and its `NOT`
+    form, `= ""` and `!= ""` (U1); `hash = "<sha256>" nocase` finds the same events as an OR of the five sha256
+    members (U2); `user != "A"` means no member equals A (U3); `hostname = ""` means every member is empty and
+    `hostname != ""` that some member is set (M2); `grouped.hash` is accepted in UDM search but finds no events (U5),
+    and in a rule `$event1.grouped.hash` compiles but finds no events while the member field finds them (G8, G9). In
+    a rule, an OR of all 13 hash members compiles and runs (M1), `!=` with `nocase` on a member field works (G10),
+    and a rule over 1,000,000 characters is rejected ("provided string is too long: 2908030, max rule characters:
+    1000000", M3).
   - Confirmed by the maintainer: a YARA-L `meta:` key can't repeat, so the backend writes one line per key and joins
     several values in that line with a comma and a space (`", "`).
 - **Sigma** (the input format): the [Sigma specification](https://github.com/SigmaHQ/sigma-specification) is the
@@ -574,7 +647,7 @@ These apply to all Python code in the repository, including tests and `utils/`.
   the repository root, `ruff check .` and `ruff format --check .`: ruff also formats Python code blocks in Markdown
   files, so checking only `sigma/` misses them.
 - **Pyright** for type checking, at the latest version (pinned in the dev dependencies and updated with each new
-  release), over the package, the tests and `utils/` alike. The code has 48 known errors, which a planned
+  release), over the package, the tests and `utils/` alike. The code has 47 known errors, which a planned
   typing change will fix before CI enforces pyright. New code adds no new errors. A targeted
   `# pyright: ignore[<rule>]` is acceptable only for a mistake in a third-party annotation, or where the backend
   deliberately differs from a pySigma annotation (as `convert_condition` does, for the `None` pySigma returns for a
@@ -762,7 +835,8 @@ These rules come from bugs that reviews found in this package.
 
 ### Limits and guards worth knowing
 
-- **No size limits or timeouts:** the package has no limits on rule size or conversion time.
+- **No size limits or timeouts:** the package has no limits on rule size or conversion time, apart from rejecting a
+  finished YARA-L rule longer than `MAX_RULE_CHARACTERS`, the length SecOps accepts.
 - **Regular expressions:** pySigma 2.x compiles every rule regex with the RE2 engine by default (`SigmaPolicy`),
   which rejects syntax RE2 doesn't support, such as lookarounds and backreferences. RE2 doesn't reject patterns that
   would backtrack heavily in other engines; those pass through to the query unchanged. The one place this package
@@ -774,7 +848,7 @@ These rules come from bugs that reviews found in this package.
   `_ATTACK_TECHNIQUE` in `sigma/pipelines/secops/postprocessing.py`, `_EVENT_VARIABLE`, `_FIELD_NAME`,
   `_VARIABLE_NAME`, `_VARIABLE_NAME_OTHER_CHARS` and the event-type condition that `is_event_type_condition` builds
   from an event variable in `sigma/pipelines/secops/yara_l_sections.py`,
-  `_PLAIN_NUMBER` in
+  `_PLAIN_NUMBER` and `_HASH_PREFIX` in
   `sigma/pipelines/secops/transformations.py`, and `_INTEGER_TEXT` and `_DECIMAL_TEXT` in
   `sigma/backends/secops/secops.py`.
 - **Escaping:** the code that writes text from a rule's values into the query, all in
@@ -800,6 +874,9 @@ These rules come from bugs that reviews found in this package.
     an enum, numeric or bool field goes value by value to that field's typed writer;
   - a `|cidr` value: `SecOpsBackend.convert_condition_field_eq_val_cidr`, which writes the network in Python's
     notation and rejects an IPv6 scope ID;
+  - a condition on a grouped alias in YARA-L: `SecOpsBackend._member_condition` and `_list_written`, which write the
+    value on each member field through the writers above; the member names come from the schema's `GroupedFields`,
+    and `_AnyMember.text` adds only AND, OR and parentheses;
   - a YARA-L `outcome:` line (`sigma/pipelines/secops/yara_l_sections.py`): `risk_score_line` writes only a number
     from `RISK_SCORES`; `field_values_line` writes a field name from `rule.fields` only after `_outcome_lines`
     (`postprocessing.py`) found it in the UDM schema (outcome field kinds: written for string, number and enum
@@ -834,7 +911,7 @@ These rules come from bugs that reviews found in this package.
   - **Backend:** `SecOpsBackend._check_field_name` (`sigma/backends/secops/secops.py`) raises
     `SigmaFeatureNotSupportedByBackendError` unless the whole name matches `FIELD_NAME_PATTERN`: dot-separated parts
     of ASCII letters, digits and underscores, each starting with a letter or underscore, optionally after one `$name.`
-    event variable (the yara_l pipeline adds `$event1.`). It runs whatever pipeline is used, from four places:
+    event variable (the yara_l pipeline adds `$event1.`). It runs whatever pipeline is used, from five places:
     - the `escape_and_quote_field` override, which the value writers (the backend's and pySigma 2.2.0's) call for
       every condition type except CIDR (field references included);
     - `_field_written`, before any value writer runs, because pySigma's `convert_condition_field_eq_val_cidr` writes
@@ -843,6 +920,8 @@ These rules come from bugs that reviews found in this package.
       building a list of values, so a bad name is rejected before any value is written. They pass the location the
       condition carries; the `escape_and_quote_field` override has none, and for an error with no location pySigma
       fills in the rule's file when it handles the error.
+    - `_list_written`, which checks a grouped alias's name in YARA-L before writing a list for each of its members,
+      so a bad name is reported as the rule wrote it, not as one of the member names built from it.
   - **Outside the query:** the names in `rule.fields` aren't checked by either of those (the pipeline checks only
     detection fields). They reach the `meta:` `fields` line through `quoted_string`, and the YARA-L `outcome:`
     section only for a field in `udm_field_schema.json` (outcome field kinds: written for string, number and enum

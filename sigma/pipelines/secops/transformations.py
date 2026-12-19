@@ -1,10 +1,11 @@
+import dataclasses
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from sigma.conditions import ConditionFieldEqualsValueExpression, ConditionNOT
+from sigma.conditions import ConditionAND, ConditionFieldEqualsValueExpression, ConditionNOT, ConditionOR
 from sigma.correlations import SigmaCorrelationRule
-from sigma.exceptions import SigmaTransformationError
+from sigma.exceptions import SigmaFeatureNotSupportedByBackendError, SigmaRuleLocation, SigmaTransformationError
 from sigma.modifiers import SigmaAllModifier, SigmaExpandModifier, SigmaNegateModifier
 from sigma.processing.transformations import (
     FieldMappingTransformation,
@@ -16,10 +17,11 @@ from sigma.processing.transformations.base import (
     ValueTransformation,
 )
 from sigma.rule import SigmaDetection, SigmaDetectionItem, SigmaRule
-from sigma.types import SigmaNumber, SigmaRegularExpression, SigmaString, SigmaType
+from sigma.types import Placeholder, SigmaNumber, SigmaRegularExpression, SigmaString, SigmaType, SpecialChars
 
 from .errors import InvalidUDMFieldError
 from .event_types import EventSource, field_groups_for_event_types, resolve_event_source
+from .hashes import IMPHASH, IMPORT_HASH_FIELD, KNOWN_ALGORITHMS, hash_algorithm, with_hash_algorithm
 from .mappings import enum_mappings, get_field_mappings, integrity_level_rids, sysmon_registry_event_types
 from .validators import is_valid_udm_field
 
@@ -38,6 +40,29 @@ class PrependEventVariableTransformation(FieldMappingTransformation):
         return f"$event1.{field}"
 
 
+class GroupedAliasFieldNameTransformation(FieldMappingTransformation):
+    """Renames ``grouped.<alias>`` to ``<alias>`` for the grouped aliases SecOps lists under ``grouped`` (#148).
+
+    UDM search's grouped aliases (``hash``, ``ip``, ``user`` and the others in the schema's ``GroupedFields``) search
+    every one of their member fields. Google's UDM field list also lists eight of them as fields of ``grouped``
+    (``TopLevelFields["grouped"]`` in the schema), so ``grouped.hash`` passes the UDM field check. But on a SecOps
+    tenant ``grouped.hash = "<hash>"`` is accepted in UDM search and in a YARA-L rule and finds no events, while
+    ``hash = "<the same hash>"`` and the member field ``principal.process.file.sha256`` find them (#55, U5, G8 and
+    G9). So a rule that writes ``grouped.<alias>`` is treated as writing ``<alias>``: the later steps, the hash step
+    included, then see one name, and the backend writes the alias as it writes any other grouped alias.
+
+    Only names that are in both ``TopLevelFields["grouped"]`` and ``GroupedFields`` are renamed. ``grouped.namespace``
+    is not in the first, so it is left as it is and the UDM field check rejects it. pySigma's field mapping applies
+    the renaming to detection fields, field references, the rule's ``fields`` list and a correlation rule's fields.
+
+    ``udm_schema`` is the UDM field schema that lists the grouped aliases.
+    """
+
+    def __init__(self, udm_schema: dict):
+        aliases = sorted(set(udm_schema["TopLevelFields"].get("grouped", {})) & set(udm_schema["GroupedFields"]))
+        super().__init__({f"grouped.{alias}": alias for alias in aliases})
+
+
 @dataclass
 class SetPrependMetadataTransformation(Transformation):
     prepend_metadata: bool
@@ -48,10 +73,158 @@ class SetPrependMetadataTransformation(Transformation):
             self._pipeline.state["prepend_metadata"] = self.prepend_metadata
 
 
+# An algorithm prefix written ALGO=value: ASCII letters and digits, then "=" (#110).
+_HASH_PREFIX = re.compile(r"([A-Za-z0-9]+)=")
+# The most characters of a rule's text an error message about a hash value repeats.
+_SHOWN_CHARACTERS = 64
+
+
+def _shown(text: str) -> str:
+    """text for an error message, quoted, cut to its first _SHOWN_CHARACTERS characters with "..." after them."""
+    return repr(text) if len(text) <= _SHOWN_CHARACTERS else repr(text[:_SHOWN_CHARACTERS]) + "..."
+
+
+def _stripped_hash_value(value: SigmaString, source: SigmaRuleLocation | None, import_hash: bool) -> SigmaString:
+    """value without its algorithm prefix, with the algorithm recorded on it; value itself when it has no prefix.
+
+    Wildcards in front of the prefix (from |contains or |endswith) and everything after it are kept, as are
+    |cased and the escaping of a literal * or ?. In order:
+
+    - ALGO|value: everything up to the last "|" is removed. The algorithm is recorded when the text before it is
+      MD5, SHA1, SHA256 or IMPHASH in any case; any other text is removed without an error, as it always was.
+    - ALGO=value at the start, after any leading * wildcards: MD5, SHA1, SHA256 or IMPHASH in any case is removed
+      and recorded. Any other letters and digits before "=" (SHA512=, FOO=) raise
+      SigmaFeatureNotSupportedByBackendError naming them: UDM has no field for that algorithm's digest, so the
+      value could never match.
+
+    A value with no text left after the prefix raises too, because only wildcards would be left to write; a
+    placeholder (|expand) counts as text, because a later step fills it in.
+
+    import_hash is true for a value of IMPORT_HASH_FIELD, which holds only import hashes: there a prefix that names
+    MD5, SHA1 or SHA256 raises too, because that digest is never kept in the field.
+    """
+    parts = list(value.s)
+    lead = 0
+    while lead < len(parts) and parts[lead] == SpecialChars.WILDCARD_MULTI:
+        lead += 1
+    algorithm: str | None = None
+    changed = False
+    for i in range(len(parts) - 1, lead - 1, -1):
+        part = parts[i]
+        if isinstance(part, str) and "|" in part:
+            before, _, after = part.rpartition("|")
+            prefix = [p for p in parts[lead:i] if isinstance(p, str)]
+            name = "".join([*prefix, before]).lower()
+            if len(prefix) == i - lead and name in KNOWN_ALGORITHMS:
+                algorithm = name
+            parts = parts[:lead] + ([after] if after else []) + parts[i + 1 :]
+            changed = True
+            break
+    first = parts[lead] if lead < len(parts) else None
+    if isinstance(first, str):
+        match = _HASH_PREFIX.match(first)
+        if match is not None:
+            name = match[1].lower()
+            if name not in KNOWN_ALGORITHMS:
+                raise SigmaFeatureNotSupportedByBackendError(
+                    f"The hash value {_shown(str(value))} names the algorithm {_shown(match[1])}, which the SecOps "
+                    "backend can't search for: UDM keeps MD5, SHA1 and SHA256 digests in the hash fields and the "
+                    "import hash (IMPHASH) in target.process.file.file_metadata.pe.import_hash",
+                    source=source,
+                )
+            algorithm = name
+            rest = first[match.end() :]
+            parts = parts[:lead] + ([rest] if rest else []) + parts[lead + 1 :]
+            changed = True
+    if not changed:
+        return value
+    if import_hash and algorithm is not None and algorithm != IMPHASH:
+        raise SigmaFeatureNotSupportedByBackendError(
+            f"The hash value {_shown(str(value))} names the algorithm {algorithm.upper()!r}, but its field, "
+            f"{IMPORT_HASH_FIELD}, holds only import hashes (IMPHASH)",
+            source=source,
+        )
+    # A placeholder (|expand) stands for text that a later step fills in, so it counts as something to search for.
+    if not any(isinstance(part, str | Placeholder) for part in parts):
+        raise SigmaFeatureNotSupportedByBackendError(
+            f"The hash value {_shown(str(value))} has nothing after its algorithm prefix, so it can't be searched for",
+            source=source,
+        )
+    stripped = type(value)()
+    stripped.s = parts
+    stripped._merge_strs()
+    stripped.original = stripped.to_plain()
+    return with_hash_algorithm(stripped, algorithm) if algorithm is not None else stripped
+
+
 @dataclass
-class RemoveHashAlgoFromValueTransformation(ValueTransformation):
-    def apply_value(self, field: str, val: SigmaType) -> SigmaType:
-        return SigmaString(val.to_plain().split("|")[-1])
+class RemoveHashAlgoFromValueTransformation(DetectionItemTransformation):
+    """Removes the algorithm prefix from each string value of a hash field, and sends import hashes to their field.
+
+    The pipeline applies this to the field named hash, the grouped alias the common mappings give Hashes, md5,
+    sha1, sha256 and sha512 (and grouped.hash, which an earlier step renames to hash). Each string value
+    goes through _stripped_hash_value, which removes ALGO|value and ALGO=value prefixes, records MD5, SHA1, SHA256
+    and IMPHASH on the value (hashes.py) and rejects any other ALGO= prefix. Values that aren't strings (a |re
+    pattern, a number, null, exists, and the expansions of |windash and |base64offset) are left as they are, so an
+    expansion keeps its prefix: Hashes|windash: 'MD5=-abc' is compared with "MD5=-abc", and |base64offset encodes
+    the prefix with the rest.
+
+    A value recorded as IMPHASH goes to the field IMPORT_HASH_FIELD (hashes.py), because Google's WINDOWS_SYSMON
+    parser writes the IMPHASH value of Hashes there and the hash alias has no import hash member (#110). When
+    every value of the item is an import hash, the item's field is renamed. When only some are, the item is split
+    into one item for the import hashes and one for the rest, each with the item's modifiers, and the two are
+    joined so the meaning is kept: with OR for a plain item (any value), with AND for |all (every value), and the
+    other way round when the item is negated (|neq), since NOT (a OR b) is (NOT a) AND (NOT b). This step decides
+    where an IMPHASH= value goes, in both output formats; the field mappings send the Sigma fields imphash and
+    Imphash to the same field (mappings.py).
+
+    The pipeline also applies this to IMPORT_HASH_FIELD itself (where imphash and Imphash are mapped, or written
+    directly). There an IMPHASH= or IMPHASH| prefix is removed, a prefix that names MD5, SHA1 or SHA256 raises
+    SigmaFeatureNotSupportedByBackendError, and the item keeps its field.
+    """
+
+    def apply_detection_item(self, detection_item: SigmaDetectionItem) -> SigmaDetection | None:
+        import_hash = detection_item.field == IMPORT_HASH_FIELD
+        values: list[SigmaType] = []
+        modified = False
+        for value in detection_item.value:
+            if isinstance(value, SigmaString):
+                stripped = _stripped_hash_value(value, detection_item.source, import_hash)
+                modified = modified or stripped is not value
+                values.append(stripped)
+            else:
+                values.append(value)
+        if not modified:
+            return None
+        imphashes = [value for value in values if hash_algorithm(value) == IMPHASH]
+        others = [value for value in values if hash_algorithm(value) != IMPHASH]
+        if imphashes and others and not import_hash:
+            linking = detection_item.value_linking
+            if detection_item.negated:
+                linking = ConditionOR if linking is ConditionAND else ConditionAND
+            split = SigmaDetection(
+                [
+                    self._item_with(detection_item, detection_item.field, others),
+                    self._item_with(detection_item, IMPORT_HASH_FIELD, imphashes),
+                ],
+                item_linking=linking,
+            )
+            return split
+        # Changed in place rather than returned, so pySigma keeps to_plain() working for the item; original_value,
+        # which to_plain() reads, is kept in step with value, as ConvertIntegrityLevelTransformation does.
+        if imphashes:
+            detection_item.field = IMPORT_HASH_FIELD
+        detection_item.value = values
+        detection_item.original_value = values.copy()
+        self.processing_item_applied(detection_item)
+        return None
+
+    @staticmethod
+    def _item_with(item: SigmaDetectionItem, field: str | None, values: list[SigmaType]) -> SigmaDetectionItem:
+        """A copy of item with another field and values, keeping its modifiers, linking, negation and source."""
+        # auto_modifiers=False: the values already carry the item's modifiers, which mustn't be applied twice. The
+        # new item's __post_init__ copies the values into original_value, so to_plain() writes the new values.
+        return dataclasses.replace(item, field=field, value=values, auto_modifiers=False)
 
 
 @dataclass

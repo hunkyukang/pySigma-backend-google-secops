@@ -76,6 +76,19 @@ _FIELD_NAMES = re.compile(
 )
 
 
+def _process_id_texts(text: str, output_format: str) -> tuple[str, str]:
+    """The positive and negated text for process_id compared with text, quoted and with nocase.
+
+    In YARA-L the grouped alias is written as its member fields (#145): any member for the positive text, none for
+    the negated one.
+    """
+    if output_format == "default":
+        return f'{PROCESS_ID} = "{text}" nocase', f'{PROCESS_ID} != "{text}" nocase'
+    members = [f"$event1.{member}" for member in SecOpsBackend.udm_schema["GroupedFields"][PROCESS_ID]]
+    positive = "(" + " OR ".join(f'{member} = "{text}" nocase' for member in members) + ")"
+    return positive, " AND ".join(f'{member} != "{text}" nocase' for member in members)
+
+
 def _expected(query: str, output_format: str) -> str:
     if output_format == "default":
         return f'metadata.event_type = "NETWORK_CONNECTION" AND {query_line(query)}'
@@ -263,8 +276,8 @@ def test_all_modifier_joins_the_values_with_and(condition: str, output_format: s
 @pytest.mark.parametrize("condition", CONDITIONS)
 def test_grouped_field_keeps_the_string_writers(condition: str, output_format: str) -> None:
     # process_id stands for pid and product_specific_process_id fields, which are all strings in the schema, so a
-    # value with a leading zero, which a numeric field rejects, is written as a quoted string.
-    positive, negated = f'{PROCESS_ID} = "0443" nocase', f'{PROCESS_ID} != "0443" nocase'
+    # value with a leading zero, which a numeric field rejects, is written as a quoted string, on each member in YARA-L.
+    positive, negated = _process_id_texts("0443", output_format)
     expected = _under(condition, positive, negated)
     assert _convert("ProcessId: '0443'", condition, output_format) == _expected(expected, output_format)
 

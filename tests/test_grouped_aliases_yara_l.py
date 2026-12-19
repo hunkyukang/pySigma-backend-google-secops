@@ -11,16 +11,19 @@ The expected text is built from those rules (the helpers below), not copied from
 
 import copy
 import itertools
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
 from sigma.backends.secops import SecOpsBackend
 from sigma.collection import SigmaCollection
+from sigma.conversion.state import ConversionState
 from sigma.exceptions import SigmaFeatureNotSupportedByBackendError, SigmaPlaceholderError
 from sigma.pipelines.secops import secops_udm_pipeline
 from sigma.processing.pipeline import ProcessingItem, ProcessingPipeline
 from sigma.processing.transformations import QueryExpressionPlaceholderTransformation
+from sigma.processing.transformations.base import StringValueTransformation
 from sigma.rule import SigmaRule
 from sigma.types import SigmaString, SpecialChars
 from tests.query_oracle import Event, compile_query, disagreements, has_or_outside_parentheses, query_line
@@ -40,6 +43,15 @@ detection:
 # The members of namespace in the bundled schema, in its order, with the event variable.
 MEMBERS = ("$event1.principal.namespace", "$event1.src.namespace", "$event1.target.namespace")
 OTHER = '$event1.principal.hostname = "h" nocase'
+
+
+@dataclass
+class _RemovePre(StringValueTransformation):
+    """Removes the text "pre" from each text part, as an operator's pipeline might (pySigma keeps a part that becomes
+    empty)."""
+
+    def apply_string_value(self, field, val):
+        return val.map_str_parts(lambda text: text.replace("pre", ""))
 
 
 def _rule_text(events_line: str) -> str:
@@ -341,8 +353,8 @@ def test_a_list_with_a_star_matches_the_events_value_by_value_does():
         assert [compile_query(line)(event) for event in EVENTS] == [compile_query(other)(event) for event in EVENTS]
 
 
-# The regular expression characters the list writer once left unescaped in a value without wildcards (#28). Each is
-# escaped now, so a value that contains one stays in the list and matches only its own text.
+# The regular expression characters a value without wildcards can hold (#28). Each is escaped, so a value that
+# contains one stays in the list and matches only its own text.
 REGEX_CHARACTERS = ".+^$[](){}|"
 
 
@@ -400,11 +412,39 @@ def test_an_empty_text_part_beside_a_wildcard_is_not_text():
     value = SigmaString("")
     value.s = ["", SpecialChars.WILDCARD_MULTI]
     assert SecOpsBackend._alias_list_value_written_alone(value) is False
+    backend = SecOpsBackend(secops_udm_pipeline())
+    state = ConversionState()
+    assert backend.convert_value_for_in_expression(value, state) == "^"
     # Real text next to the wildcard stays in the list too.
     value.s = ["a", SpecialChars.WILDCARD_MULTI]
     assert SecOpsBackend._alias_list_value_written_alone(value) is False
+    assert backend.convert_value_for_in_expression(value, state) == "^a"
+    # An empty part after the wildcard is no text either.
+    value.s = ["a", SpecialChars.WILDCARD_MULTI, ""]
+    assert backend.convert_value_for_in_expression(value, state) == "^a"
+    # The empty string itself is the pattern "^$", which matches only an empty value.
+    assert backend.convert_value_for_in_expression(SigmaString(""), state) == "^$"
     # The empty string alone is the one value written by itself.
     assert SecOpsBackend._alias_list_value_written_alone(SigmaString("")) is True
+
+
+def test_a_pipeline_that_empties_a_text_part_beside_a_wildcard_leaves_a_wildcard_in_the_list():
+    # "pre*" with "pre" removed has the parts "" and "*", which mean "*": "^" on each member, not "^$" (an empty value).
+    pipeline = secops_udm_pipeline() + ProcessingPipeline([ProcessingItem(_RemovePre())])
+    for sel, positive, negated in (
+        ("namespace: ['pre*', abc]", _any("{m} = /^|^abc$/ nocase"), _each("{m} != /^/ nocase")),
+        ("namespace: 'pre*'", _any("{m} = /^/ nocase"), _each("{m} != /^/ nocase")),
+    ):
+        collection = SigmaCollection.from_yaml(RULE.format(sel=sel, condition="sel"))
+        [text] = SecOpsBackend(pipeline).convert(collection, "yara_l")
+        assert text == _rule_text(positive)
+        collection = SigmaCollection.from_yaml(RULE.format(sel=sel, condition="not sel"))
+        [text] = SecOpsBackend(pipeline).convert(collection, "yara_l")
+        if "abc" in sel:
+            expected = " AND ".join(f"({m} != /^/ nocase AND {m} != /^abc$/ nocase)" for m in MEMBERS)
+        else:
+            expected = " AND ".join(negated)
+        assert text == _rule_text(expected)
 
 
 USER_MEMBERS = tuple(f"$event1.{member}" for member in SecOpsBackend.udm_schema["GroupedFields"]["user"])

@@ -127,8 +127,8 @@ by AttackIQ as `pysigma-backend-secops`.
   ([#145](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/145)). A condition matches when any
   member matches, joined with OR; a negated one is an AND of the negated member conditions; `null`, `''` and
   `|exists: false` need every member empty, as UDM search treats the alias. A value list is written once per member.
-  On those members, a list with an empty value, or that has a placeholder no pipeline replaced (which gets
-  pySigma's placeholder error either way), is written value by value; any other list stays one list per member, each
+  On those members, a list with an empty value or with a placeholder no pipeline replaced (which gets
+  pySigma's placeholder error either way) is written value by value; any other list stays one list per member, each
   value anchored and escaped as it is alone (#18, #28). The `default` format keeps the alias, which UDM search
   accepts. See
   [Grouped fields](https://github.com/seanthegeek/pySigma-backend-google-secops/blob/main/docs/grouped-fields.md).

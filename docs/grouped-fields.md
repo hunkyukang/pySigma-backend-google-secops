@@ -66,9 +66,9 @@ it:
   it would be alone (an exact match for a string without wildcards): a list on a grouped field with a member that
   holds numbers, an enum or true/false, which can't take a regular expression; and a list with a value that the
   backend writes by itself, decided from the value as written, without running a regular expression:
-  - an empty value (`''`). On a grouped field it means that no member is set, which `^$` on each member doesn't say,
-    so `hostname: ['', 'b.c']` is `hostname = /^$|^b\.c$/ nocase` in the default format, while YARA-L writes it value
-    by value;
+  - an empty value (`''`). On a grouped field it means that no member is set, which `^$` on each member doesn't say.
+    `hostname: ['', 'b.c']` is `hostname = /^$|^b\.c$/ nocase` in the default format; YARA-L writes it value by
+    value;
   - a value with a placeholder no pipeline replaced, which gets pySigma's placeholder error either way.
 
   A list with no such value stays one regular expression per member, which keeps the rule short.

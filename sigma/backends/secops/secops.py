@@ -170,7 +170,9 @@ def _regex_body(value: SigmaString) -> tuple[str, bool, bool]:
     to anchor the other ends (see _anchored). Literal text has every regex special
     character and "/" escaped with a backslash; "*" becomes ".*" and "?" becomes ".".
     """
-    parts = value.s
+    # An empty text part is no text: a pipeline step that removes all of a part's text leaves "" in its place, so
+    # "pre*" with "pre" removed has the parts "" and "*", which mean "*" (a leading wildcard).
+    parts = [part for part in value.s if part != ""]
     # Find the leading and trailing "*" by index and slice once: removing them one at a time
     # from the front of a list takes time proportional to the square of their number.
     start = 0
@@ -845,7 +847,7 @@ class SecOpsBackend(TextQueryBackend):
 
         This is a branch of _field_condition, not an entry in _TYPED_WRITERS: a "string" entry would make
         decide_convert_condition_as_in_expression write every string list value by value, which makes a rule
-        longer (against MAX_RULE_CHARACTERS) than the one regular expression a list is now. Here only a single
+        longer (against MAX_RULE_CHARACTERS) than the one regular expression a list is written as. Here only a single
         number is handled; a list of numbers keeps the list writers. A grouped field whose members are all strings
         (value_kind says "string") takes this branch too. Negation stays in _field_written, which writes the
         opposite operator.
@@ -1852,8 +1854,8 @@ class SecOpsBackend(TextQueryBackend):
             value = SigmaString.from_str(str(value))
         pattern, leading, trailing = _regex_body(value)
         if not pattern and not leading:
-            # Only an empty string has no pattern and no leading "*"; a value made only of "*" has no pattern
-            # either, but has a leading "*".
+            # Only an empty string has no pattern and no leading "*" (_regex_body ignores empty text parts); a
+            # value made only of "*" has no pattern either, but has a leading "*".
             return "^$"
         return _anchored(pattern, leading, trailing)
 

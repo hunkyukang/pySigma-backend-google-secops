@@ -12,13 +12,17 @@ The tests compare whole outputs in both formats, positive and negated, and check
 """
 
 import itertools
+from dataclasses import dataclass
 
 import pytest
 
 from sigma.backends.secops import SecOpsBackend
 from sigma.collection import SigmaCollection
 from sigma.pipelines.secops import secops_udm_pipeline
+from sigma.processing.pipeline import ProcessingItem, ProcessingPipeline
+from sigma.processing.transformations.base import StringValueTransformation
 from sigma.rule import SigmaRule
+from sigma.types import SigmaString
 from tests.query_oracle import Event, compile_query, disagreements
 
 IMG = "target.process.file.full_path"  # Image in process_creation
@@ -204,3 +208,52 @@ def test_a_list_matches_the_events_its_values_match_one_by_one(shape: str, negat
     # every value.
     for value, single in zip(values, singles, strict=True):
         assert {single(event) for event in EVENTS} == ({True} if value == "*" else {True, False})
+
+
+@dataclass
+class _RemovePre(StringValueTransformation):
+    """Removes the text "pre" from each text part, as an operator's pipeline might. pySigma keeps a part that becomes
+    empty, so "pre*" has the parts "" and "*" afterwards, which mean "*"."""
+
+    def apply_string_value(self, field, val):
+        return val.map_str_parts(lambda text: text.replace("pre", ""))
+
+
+def _convert_after_removing_pre(values: list, condition: str, output_format: str = "default") -> str:
+    pipeline = secops_udm_pipeline() + ProcessingPipeline([ProcessingItem(_RemovePre())])
+    [query] = SecOpsBackend(pipeline).convert(_collection({"sel": {"Image": values}}, condition), output_format)
+    return query
+
+
+# The values as written in the rule, and the patterns of the same values once "pre" is removed: an empty text part
+# beside a "*" (at the start, at the end, or in the middle) is no text.
+EMPTY_PART_CASES = {
+    "leading": (["pre*", "x"], ["^", "^x$"]),
+    "trailing": (["a*pre", "x"], ["^a", "^x$"]),
+    "middle": (["a*pre*b", "x"], ["^a.*.*b$", "^x$"]),
+}
+
+
+@pytest.mark.parametrize("case", EMPTY_PART_CASES)
+def test_an_empty_text_part_beside_a_wildcard_is_no_text_in_a_list(case: str):
+    # "pre*" with "pre" removed is "*", which matches anything ("^"), not the empty string only ("^$").
+    values, patterns = EMPTY_PART_CASES[case]
+    assert SigmaString("pre*").map_str_parts(lambda text: text.replace("pre", "")).s[0] == ""
+    positive = f"{IMG} = /{'|'.join(patterns)}/ nocase"
+    negated = "(" + " AND ".join(f"{IMG} != /{pattern}/ nocase" for pattern in patterns) + ")"
+    for output_format in ("default", "yara_l"):
+        assert _convert_after_removing_pre(values, "sel", output_format) == _expected(positive, output_format)
+        assert _convert_after_removing_pre(values, "not sel", output_format) == _expected(negated, output_format)
+
+
+@pytest.mark.parametrize("negated", [False, True], ids=["sel", "not sel"])
+@pytest.mark.parametrize("case", EMPTY_PART_CASES)
+def test_a_list_with_an_empty_text_part_matches_what_its_values_match_alone(case: str, negated: bool):
+    values, _ = EMPTY_PART_CASES[case]
+    condition = "not sel" if negated else "sel"
+    list_matches = compile_query(_convert_after_removing_pre(values, condition))
+    singles = [compile_query(_convert_after_removing_pre([value], "sel")) for value in values]
+    mismatches = [event for event in EVENTS if list_matches(event) != (any(q(event) for q in singles) != negated)]
+    assert mismatches == []
+    # The first value matches events that are not empty, which "^$" would not.
+    assert any(singles[0](event) and event[IMG] != "" for event in EVENTS)

@@ -180,12 +180,12 @@ npx -y markdownlint-cli@0.45.0 --disable MD013 -- *.md docs
     AND. On an alias in YARA-L, `decide_convert_condition_as_in_expression` (the one place that decides) keeps a
     list off the list writers, so each value is written by itself through `_field_written`, in two cases: a member
     has a kind in `_TYPED_WRITERS`, or `_alias_list_value_written_alone` picks a value. It decides from the value's
-    parts and never runs a pattern, and picks three kinds of value: a wildcard value with no text and no `?` (`'*'`,
-    `|contains: ''`), whose part of the list's regular expression (`^`) matches every value; the empty value, which on
-    an alias means no member is set (M2), not that one member is empty; and a value with a placeholder no pipeline
-    replaced, which gets pySigma's placeholder error either way. By itself each value keeps its own form. Every other
-    value is anchored and escaped in the list as it is alone (#18, #28), so it matches only what it matches alone. If
-    any value in an alias list must be written by itself, the whole list is written value by value; otherwise each
+    parts and never runs a pattern, and picks two kinds of value: the empty value, which on an alias means no member
+    is set (M2), not that one member is empty; and a value with a placeholder no pipeline replaced, which gets
+    pySigma's placeholder error either way. By itself each value keeps its own form. Every other value, including one
+    made only of `*` (`^`, which gives the same matches as the value alone because OR distributes over the members),
+    is anchored and escaped in the list as it is alone (#18, #28), so it matches only what it matches alone. If any
+    value in an alias list must be written by itself, the whole list is written value by value; otherwise each
     member gets one list.
     Elsewhere it also keeps a list off them for a timestamp part and for a field with a typed writer. None of these
     texts has an OR outside parentheses. A negated every-form inside an OR gets a second pair of parentheses from

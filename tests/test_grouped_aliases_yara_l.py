@@ -23,7 +23,7 @@ from sigma.processing.pipeline import ProcessingItem, ProcessingPipeline
 from sigma.processing.transformations import QueryExpressionPlaceholderTransformation
 from sigma.rule import SigmaRule
 from sigma.types import SigmaString, SpecialChars
-from tests.query_oracle import Event, disagreements, has_or_outside_parentheses, query_line
+from tests.query_oracle import Event, compile_query, disagreements, has_or_outside_parentheses, query_line
 
 RULE = """
 title: Alias
@@ -293,23 +293,52 @@ EXACT_ABC = (_any('{m} = "abc" nocase'), _none('{m} != "abc" nocase'))
     ("sel", "parts"),
     [
         ("namespace: ['', abc]", [EMPTY, EXACT_ABC]),
-        ("namespace: ['*', abc]", [ANYTHING, EXACT_ABC]),
-        ("namespace: ['**', abc]", [ANYTHING, EXACT_ABC]),
-        ("namespace|contains: ['', bc]", [ANYTHING, (_any("{m} = /bc/ nocase"), _none("{m} != /bc/ nocase"))]),
         ("namespace: [abc, '']", [EXACT_ABC, EMPTY]),
         # A |re list is never a value list (pySigma builds them only from strings and numbers), so a pattern that
-        # matches the empty string is written by itself too.
+        # matches the empty string stays one pattern per value.
         (
             "namespace|re: ['a*', x]",
             [(_any("{m} = /a*/"), _none("{m} != /a*/")), (_any("{m} = /x/"), _none("{m} != /x/"))],
         ),
     ],
 )
-def test_a_list_with_an_empty_or_only_wildcard_value_is_written_value_by_value(sel: str, parts: list[tuple[str, str]]):
-    # On an alias, '' means that no member is set, which "^$" on each member doesn't say, and a value made only of
-    # '*' has no text to anchor (it is "^"). So each value is written by itself, in its own form.
+def test_a_list_with_an_empty_value_is_written_value_by_value(sel: str, parts: list[tuple[str, str]]):
+    # On an alias, '' means that no member is set, which "^$" on each member doesn't say, so each value is written
+    # by itself, in its own form.
     assert _yara_l(sel) == _rule_text("(" + " OR ".join(positive for positive, _ in parts) + ")")
     assert _yara_l(sel, "not sel") == _rule_text(" AND ".join(negated for _, negated in parts))
+
+
+@pytest.mark.parametrize(
+    ("sel", "patterns"),
+    [
+        ("namespace: ['*', abc]", ["^", "^abc$"]),
+        ("namespace: ['**', abc]", ["^", "^abc$"]),
+        ("namespace|contains: ['*', bc]", ["^", "bc"]),
+        ("namespace: [abc, '*']", ["^abc$", "^"]),
+        ("namespace|contains: ['', bc]", ["^", "bc"]),
+    ],
+)
+def test_a_list_with_an_only_wildcard_value_stays_one_list_per_member(sel: str, patterns: list[str]):
+    # A value made only of '*' is "^" in the list: it matches every value, which is what the value alone does.
+    # Only the empty string has a reason to be written by itself on an alias.
+    assert _yara_l(sel) == _rule_text(_any("{m} = /" + "|".join(patterns) + "/ nocase"))
+    assert _yara_l(sel, "not sel") == _rule_text(_negated_lists(patterns))
+
+
+def _events_line(rule_text: str) -> str:
+    return rule_text.split("\n  events:\n    ")[1].split("\n\n  condition:")[0]
+
+
+def test_a_list_with_a_star_matches_the_events_value_by_value_does():
+    # The list form and the form with one condition per value (the output before the list kept the '*') match the
+    # same events, positive and negated, because OR distributes over the members.
+    by_value = "(" + " OR ".join(_any(text) for text in ("{m} = /^/ nocase", '{m} = "abc" nocase')) + ")"
+    by_value_negated = " AND ".join(_none(text) for text in ("{m} != /^/ nocase", '{m} != "abc" nocase'))
+    for condition, other in (("sel", by_value), ("not sel", by_value_negated)):
+        line = _events_line(_yara_l("namespace: ['*', abc]", condition))
+        assert line != other
+        assert [compile_query(line)(event) for event in EVENTS] == [compile_query(other)(event) for event in EVENTS]
 
 
 # The regular expression characters the list writer once left unescaped in a value without wildcards (#28). Each is
@@ -367,13 +396,15 @@ def test_a_list_whose_values_cant_match_an_empty_string_stays_one_list():
 
 def test_an_empty_text_part_beside_a_wildcard_is_not_text():
     # A hand-built value whose parts are an empty string and "*" (pySigma's own concatenation drops the empty part).
-    # The empty part is no text, so the value matches the empty string and is written by itself.
+    # The empty part is no text, so the value is only a wildcard ("^") and stays in the list, as '*' does.
     value = SigmaString("")
     value.s = ["", SpecialChars.WILDCARD_MULTI]
-    assert SecOpsBackend._alias_list_value_written_alone(value) is True
-    # Real text next to the wildcard can't match the empty string, so the value stays in the list.
+    assert SecOpsBackend._alias_list_value_written_alone(value) is False
+    # Real text next to the wildcard stays in the list too.
     value.s = ["a", SpecialChars.WILDCARD_MULTI]
     assert SecOpsBackend._alias_list_value_written_alone(value) is False
+    # The empty string alone is the one value written by itself.
+    assert SecOpsBackend._alias_list_value_written_alone(SigmaString("")) is True
 
 
 USER_MEMBERS = tuple(f"$event1.{member}" for member in SecOpsBackend.udm_schema["GroupedFields"]["user"])

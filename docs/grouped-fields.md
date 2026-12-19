@@ -60,17 +60,15 @@ it:
   the value matches by itself
   ([#18](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/18),
   [#28](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/28)). For `hostname: ['a', 'b.c']`, both
-  formats write `/^a$|^b\.c$/ nocase`, on the alias in the default format and on each member in YARA-L. A list
-  with an empty value differs: `hostname: ['', 'b.c']` is `hostname = /^$|^b\.c$/ nocase` in the default format,
-  while YARA-L writes it value by value, where `''` means that every member is empty. Two kinds of list are written
-  value by value instead, so each value gets its own condition, written as it would be alone (an exact match for a
-  string without wildcards): a list on a grouped field with a member that holds numbers, an enum or
-  true/false, which can't take a regular expression; and a list with a value that the backend writes by itself,
-  decided from the value as written, without running a regular expression:
-  - an empty value, or a wildcard value made only of `*`, such as `''`, `'*'` or `|contains: ''`. On a grouped field
-    an empty value means that no member is set, which `^$` on each member doesn't say, and a value made only of `*`
-    has no text to anchor (its part of the list would be `^`, which matches every value). Each is written by
-    itself, in the form it has alone;
+  formats write `/^a$|^b\.c$/ nocase`, on the alias in the default format and on each member in YARA-L. A value made
+  only of `*` (`'*'`, `'**'` or `|contains: ''`) is `^` in the list, which matches every value, the same events as that
+  value alone. Two kinds of list are written value by value instead, so each value gets its own condition, written as
+  it would be alone (an exact match for a string without wildcards): a list on a grouped field with a member that
+  holds numbers, an enum or true/false, which can't take a regular expression; and a list with a value that the
+  backend writes by itself, decided from the value as written, without running a regular expression:
+  - an empty value (`''`). On a grouped field it means that no member is set, which `^$` on each member doesn't say,
+    so `hostname: ['', 'b.c']` is `hostname = /^$|^b\.c$/ nocase` in the default format, while YARA-L writes it value
+    by value;
   - a value with a placeholder no pipeline replaced, which gets pySigma's placeholder error either way.
 
   A list with no such value stays one regular expression per member, which keeps the rule short.

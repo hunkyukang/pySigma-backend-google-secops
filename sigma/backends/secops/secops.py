@@ -844,10 +844,11 @@ class SecOpsBackend(TextQueryBackend):
         comparison has no meaning on text and is rejected.
 
         This is a branch of _field_condition, not an entry in _TYPED_WRITERS: a "string" entry would make
-        decide_convert_condition_as_in_expression send every string list down the one-comparison-per-value path,
-        taking string lists off the list writers. Here only a single number is handled; a list of numbers keeps
-        the list writers. A grouped field whose members are all strings (value_kind says "string") takes this
-        branch too. Negation stays in _field_written, which writes the opposite operator.
+        decide_convert_condition_as_in_expression write every string list value by value, which makes a rule
+        longer (against MAX_RULE_CHARACTERS) than the one regular expression a list is now. Here only a single
+        number is handled; a list of numbers keeps the list writers. A grouped field whose members are all strings
+        (value_kind says "string") takes this branch too. Negation stays in _field_written, which writes the
+        opposite operator.
 
         The digits written are the number's digits as pySigma read it, which match the rule's text for a plain
         decimal number. Where they can't, a single number is rejected with a message that says to quote it: a whole
@@ -910,10 +911,9 @@ class SecOpsBackend(TextQueryBackend):
           bool field (#93);
         - on a grouped alias in YARA-L (_member_fields), which _list_written writes member by member: a member has a
           kind in _TYPED_WRITERS, for the same reason;
-        - on a grouped alias in YARA-L, a value _alias_list_value_written_alone picks: one whose part of the list's
-          regular expression (what convert_value_for_in_expression writes for it) matches every value, as for '*' and
-          |contains: '', or the empty string, which on an alias means that no member is set (#55 M2), not that one
-          member is empty. Written by itself, each such value keeps the form it has on an alias. When any value is
+        - on a grouped alias in YARA-L, a value _alias_list_value_written_alone picks: the empty string, which on an
+          alias means that no member is set (#55 M2), not that one member is empty, or a value with a placeholder no
+          pipeline replaced. Written by itself, each such value keeps the form it has on an alias. When any value is
           picked, the whole list is written value by value, each value in its own form (_member_condition); when none
           is, each member gets one list.
 
@@ -946,10 +946,10 @@ class SecOpsBackend(TextQueryBackend):
 
         The backend builds the list's pattern itself (convert_value_for_in_expression), so this is decided from the
         value's parts, never by running a pattern. Every value is escaped and anchored there as it would be alone, so
-        only these values are written by themselves:
+        only these values are written by themselves (a value made only of "*", such as '*' and |contains: '', stays in
+        the list as "^", which matches the same events as the value by itself, because OR distributes over the
+        members):
 
-        - a value with wildcards and no text and no "?", made only of "*" (such as '*' and |contains: ''), whose
-          part of the list's pattern ("^") matches every value, set or not;
         - the empty string, which means "no member is set" on an alias (M2 on #55), not "some member is empty";
         - a value with a placeholder no pipeline replaced, where its writer raises pySigma's SigmaPlaceholderError.
 
@@ -964,7 +964,7 @@ class SecOpsBackend(TextQueryBackend):
         if not all(isinstance(part, (str, SpecialChars)) for part in parts):
             return True
         if value.contains_special():
-            return not any(part == SpecialChars.WILDCARD_SINGLE or (isinstance(part, str) and part) for part in parts)
+            return False
         return "".join(cast(list[str], parts)) == ""
 
     def _enum_condition(

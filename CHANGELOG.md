@@ -127,10 +127,10 @@ by AttackIQ as `pysigma-backend-secops`.
   ([#145](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/145)). A condition matches when any
   member matches, joined with OR; a negated one is an AND of the negated member conditions; `null`, `''` and
   `|exists: false` need every member empty, as UDM search treats the alias. A value list is written once per member.
-  On those members, a list with a value that is empty or made only of `*`, or that has a placeholder no pipeline
-  replaced (which gets pySigma's placeholder error either way), is written value by value; any other list stays one
-  list per member, each value anchored and escaped as it is alone (#18, #28). The `default` format keeps the alias,
-  which UDM search accepts. See
+  On those members, a list with an empty value, or that has a placeholder no pipeline replaced (which gets
+  pySigma's placeholder error either way), is written value by value; any other list stays one list per member, each
+  value anchored and escaped as it is alone (#18, #28). The `default` format keeps the alias, which UDM search
+  accepts. See
   [Grouped fields](https://github.com/seanthegeek/pySigma-backend-google-secops/blob/main/docs/grouped-fields.md).
 - `grouped.<alias>` (for example `grouped.hash` in a rule's detection or `fields`) is read as the grouped field
   `<alias>` in both formats, because SecOps accepts `grouped.hash` but finds no events with it
@@ -191,9 +191,10 @@ by AttackIQ as `pysigma-backend-secops`.
   [#151](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/151)).
   A condition that a pipeline removes (for example with pySigma's `DropDetectionItemTransformation`) is left out of
   the query whether or not it is negated, as pySigma's base backend does, and so is an `and` or `or` whose
-  conditions were all removed. A negated value list is one `!=` regular expression per value, joined
-  with AND. A SecOps tenant accepts `NOT` in front of `net.ip_in_range_cidr(...)` in UDM search and
-  YARA-L ([#55](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/55)). On a field that holds
+  conditions were all removed. On a string field, a negated value list is one `!=` regular expression per value,
+  joined with AND; on a numeric, enum or bool field it is one `!=` comparison per value. A SecOps tenant accepts `NOT`
+  in front of `net.ip_in_range_cidr(...)` in UDM search and YARA-L
+  ([#55](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/55)). On a field that holds
   several values, UDM search reads `!=` as "no element matches", as Sigma does; whether a YARA-L rule does is
   unchecked ([#75](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/75)).
 - `|re` values no longer have every backslash doubled, so `\d+` is written as `/\d+/` instead of `/\\d+/`

@@ -101,7 +101,6 @@ def test_a_value_in_a_list_is_written_as_it_is_alone(shape: str):
     key, values, field, patterns = SHAPES[shape]
     # The list itself is made of exactly those alternatives, in order.
     assert _convert(key, values, "sel") == _expected(f"{field} = /{'|'.join(patterns)}/ nocase", "default")
-    asserted = 0
     for value, pattern in zip(values, patterns, strict=True):
         alone = _convert(key, [value], "sel")
         if "|" in key or (isinstance(value, str) and ("*" in value or "?" in value)):
@@ -114,8 +113,6 @@ def test_a_value_in_a_list_is_written_as_it_is_alone(shape: str):
             text = str(value)
             assert alone == _expected(f'{field} = "{text.replace(chr(92), chr(92) * 2)}" nocase', "default")
             assert pattern == _escaped(text)
-        asserted += 1
-    assert asserted == len(values)
 
 
 def _escaped(text: str) -> str:

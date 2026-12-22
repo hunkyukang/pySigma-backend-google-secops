@@ -791,3 +791,14 @@ def test_cidr_error_names_the_rule_file(tmp_path, output_format):
     with pytest.raises(SigmaFeatureNotSupportedByBackendError) as excinfo:
         SecOpsBackend(secops_udm_pipeline()).convert(SigmaCollection.load_ruleset([str(rule_file)]), output_format)
     assert str(excinfo.value) == CIDR_SCOPE_ID_ERROR.format(value="fe80::%x/64") + f" in {rule_file}"
+
+
+@FORMATS
+@pytest.mark.parametrize("modifier", ["", "|contains", "|cased|contains"])
+@pytest.mark.parametrize("surrogate", ["\ud800", "\udfff"])
+def test_lone_surrogate_in_value_is_rejected(modifier, surrogate, output_format):
+    with pytest.raises(SigmaFeatureNotSupportedByBackendError) as excinfo:
+        _convert({"sel": {"Image" + modifier: surrogate}}, "sel", output_format)
+    assert str(excinfo.value) == (
+        f"Value {surrogate!r} contains a lone surrogate U+{ord(surrogate):04X}, which can't be encoded as UTF-8"
+    )

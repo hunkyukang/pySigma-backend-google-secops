@@ -39,7 +39,7 @@ from sigma.pipelines.secops.field_types import (
 from sigma.pipelines.secops.grouping import clear_recorded_queries, record_query_without_bare_or
 from sigma.pipelines.secops.hashes import hash_algorithm
 from sigma.pipelines.secops.postprocessing import YaraLPostprocessingTransformation
-from sigma.pipelines.secops.quoting import _check_no_line_break, quoted_string
+from sigma.pipelines.secops.quoting import _check_value_text, quoted_string
 from sigma.pipelines.secops.yara_l import yara_l_pipeline
 from sigma.pipelines.secops.yara_l_sections import MAX_RULE_CHARACTERS
 from sigma.policy.regex_engine import RE2RegexEngine
@@ -242,7 +242,7 @@ def _regex_literal(pattern: str, source: SigmaRuleLocation | None = None) -> str
             f"Regular expression {pattern!r} can't be written in a SecOps query, because /* starts a comment",
             source=source,
         )
-    _check_no_line_break(pattern, source)
+    _check_value_text(pattern, source)
     if (len(pattern) - len(pattern.rstrip("\\"))) % 2 == 1:
         raise SigmaFeatureNotSupportedByBackendError(
             f"Regular expression {pattern!r} can't end in an unpaired backslash, because it would escape the closing /",
@@ -1769,7 +1769,7 @@ class SecOpsBackend(TextQueryBackend):
         cidr = cast(SigmaCIDRExpression, cond.value)
         source = getattr(cond, "source", None)
         # The rule's text, which can carry a line break only inside a scope ID.
-        _check_no_line_break(cidr.cidr, source)
+        _check_value_text(cidr.cidr, source)
         if isinstance(cidr.network, IPv6Network) and cidr.network.network_address.scope_id is not None:
             raise SigmaFeatureNotSupportedByBackendError(
                 f"CIDR value {cidr.cidr!r} has an IPv6 scope ID (the part after '%'), which the SecOps backend can't "

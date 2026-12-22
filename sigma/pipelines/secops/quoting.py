@@ -16,14 +16,19 @@ from sigma.exceptions import SigmaFeatureNotSupportedByBackendError, SigmaRuleLo
 LINE_BREAK_CHARS = frozenset("\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029")
 
 
-def _check_no_line_break(text: str, source: SigmaRuleLocation | None, label: str = "Value") -> None:
-    """Reject value text containing a character from LINE_BREAK_CHARS.
+def _check_value_text(text: str, source: SigmaRuleLocation | None, label: str = "Value") -> None:
+    """Reject lone surrogates and line breaks in query text.
 
     The query must stay on the one line the backend writes: the YARA-L template puts it in
     parentheses on one line and raises if it has a line break, and a "//" comment runs to the end
     of a line. The error message starts with label, followed by the text.
     """
     for c in text:
+        if "\ud800" <= c <= "\udfff":
+            raise SigmaFeatureNotSupportedByBackendError(
+                f"{label} {text!r} contains a lone surrogate U+{ord(c):04X}, which can't be encoded as UTF-8",
+                source=source,
+            )
         if c in LINE_BREAK_CHARS:
             raise SigmaFeatureNotSupportedByBackendError(
                 f"{label} {text!r} contains the line break character U+{ord(c):04X}, which the SecOps backend "
@@ -53,5 +58,5 @@ def quoted_string(text: str, source: SigmaRuleLocation | None = None, label: str
     error message shows the value as it would have been written; label starts the message.
     """
     escaped = text.replace("\\", "\\\\").replace('"', '\\"')
-    _check_no_line_break(escaped, source, label)
+    _check_value_text(escaped, source, label)
     return f'"{escaped}"'

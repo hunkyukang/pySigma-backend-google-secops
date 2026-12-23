@@ -55,9 +55,8 @@ it:
   the members. Negated, no member may match: an `AND` of the opposite conditions.
 - `null`, an empty string and `|exists: false` hold when every member is empty: an `AND` of the members. Negated, some
   member is set: an `OR`.
-- A value list that stays one list is written as one list per member, joined with `OR`, and matches as it does in
-  the default format: each value of the list is anchored and escaped as it would be alone, so it matches only what
-  the value matches by itself
+- A value list that stays one list is written as one list per member, joined with `OR`. Each value of the list is
+  anchored and escaped as it would be alone
   ([#18](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/18),
   [#28](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/28)). For `hostname: ['a', 'b.c']`, both
   formats write `/^a$|^b\.c$/ nocase`, on the alias in the default format and on each member in YARA-L. A value made

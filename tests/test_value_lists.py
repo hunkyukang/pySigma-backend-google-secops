@@ -1,4 +1,4 @@
-"""A value list matches what its values match one by one (#18, #28).
+"""Each value of a value list is anchored and escaped as it is alone (#18, #28).
 
 SecOps has no IN operator, so a list of values on a string field is written as one regular expression whose
 alternatives are joined with "|", and a negated list as one != per value. Each alternative is anchored and escaped
@@ -65,8 +65,8 @@ def _expected(line: str, output_format: str) -> str:
 
 
 # Each list shape: the field and modifiers, the values, the field's UDM name, and the pattern of each value as the
-# backend writes it, alone or in a list. Joined with "|" they are the positive list's pattern; each is its own !=
-# when the list is negated.
+# backend writes it in a list. Joined with "|" they are the positive list's pattern; each is its own != when the
+# list is negated.
 SHAPES: dict[str, tuple[str, list, str, list[str]]] = {
     "plain": ("Image", ["C:\\x\\a.exe", "b.exe"], IMG, [r"^C:\\x\\a\.exe$", r"^b\.exe$"]),
     "startswith": ("Image|startswith", ["C:\\x\\", "D:\\"], IMG, [r"^C:\\x\\", r"^D:\\"]),

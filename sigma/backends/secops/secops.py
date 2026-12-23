@@ -87,8 +87,7 @@ FIELD_NAME_PATTERN = re.compile(r"(?:\$[A-Za-z_][A-Za-z0-9_]*\.)?[A-Za-z_][A-Za-
 #   (sigma/pipelines/secops/quoting.py);
 # - a string value with wildcards: _regex_body and _anchored;
 # - one value of a value list: SecOpsBackend.convert_value_for_in_expression, through _regex_body and
-#   _anchored, as for a single value with wildcards, so each value of the list matches what it would match
-#   alone (#18, #28); an empty string is "^$";
+#   _anchored, as for a single value with wildcards (#18, #28); an empty string is "^$";
 # - a |re pattern: SecOpsBackend.convert_value_re, which keeps each backslash pair as written,
 #   puts a backslash before a / or " that isn't already escaped, and adds a (?i) style prefix
 #   for the |i, |m and |s flags;
@@ -1631,9 +1630,8 @@ class SecOpsBackend(TextQueryBackend):
           laws), applied again to each part.
         - NOT (NOT a) becomes a.
         - A negated field condition, including an expansion (such as |windash), is written by _field_written, and
-          a negated value list that decide_convert_condition_as_in_expression sends to the list writers (a string
-          field, or one the schema doesn't have) by convert_condition_as_in_not_expression, as one != regex per
-          value in parentheses.
+          a negated value list that decide_convert_condition_as_in_expression sends to the list writers by
+          convert_condition_as_in_not_expression, as one != regex per value in parentheses.
         - A condition that a pipeline removed (None, left by DropDetectionItemTransformation) is None, and so is
           an AND or OR whose parts were all removed. pySigma 2.2.0 leaves a removed condition out of the query
           whether or not it is negated (its convert_condition_not returns None for one), and the backend does

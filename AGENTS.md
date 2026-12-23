@@ -184,7 +184,7 @@ npx -y markdownlint-cli@0.45.0 --disable MD013 -- *.md docs
     is set (M2), not that one member is empty; and a value with a placeholder no pipeline replaced, which gets
     pySigma's placeholder error either way. By itself each value keeps its own form. Every other value, including one
     made only of `*` (`^`, which gives the same matches as the value alone because OR distributes over the members),
-    is anchored and escaped in the list as it is alone (#18, #28), so it matches only what it matches alone. If any
+    is anchored and escaped in the list as it is alone (#18, #28). If any
     value in an alias list must be written by itself, the whole list is written value by value; otherwise each
     member gets one list.
     Elsewhere it also keeps a list off them for a timestamp part and for a field with a typed writer. None of these

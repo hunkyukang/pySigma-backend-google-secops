@@ -103,7 +103,7 @@ by AttackIQ as `pysigma-backend-secops`.
 
 ### Fixed
 
-- A list of values on a string field matches each value exactly as the value matches alone
+- Each value of a list of values on a string field is anchored and escaped as it is alone
   ([#18](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/18),
   [#28](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/28)). SecOps has no `IN` operator, so
   the list is one regular expression with its values joined by `|`, and each value in it is anchored and escaped as a
@@ -112,12 +112,11 @@ by AttackIQ as `pysigma-backend-secops`.
   `/\\a\.exe$|\\b\.exe$/ nocase`, which doesn't match `C:\a.exe.bak`; `Image: ['a.exe', 'b.exe']` is
   `/^a\.exe$|^b\.exe$/ nocase`, in which `.` is only a dot; and `EventID: [4624, 4625]` is `/^4624$|^4625$/ nocase`,
   which doesn't match `14624`. An empty string in a list is `^$` and a value of only `*` wildcards is `^`. A negated
-  list is one `!=` per value, each written the same way. Three cases still differ from the value alone: a `|cased`
-  list is written with `nocase`
-  ([#29](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/29)); in the `default` format an empty
-  value in a list on a grouped field is `^$` on the alias, not the "every member empty" comparison `''` is alone
-  ([#161](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/161)); and a number that is rejected
-  alone, such as `0.0000001`, is written unchecked in a list
+  list is one `!=` per value, each written the same way. Three cases differ from the value alone: a `|cased` list is
+  written with `nocase` ([#29](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/29)); in the
+  `default` format an empty value in a list on a grouped field is `^$` on the alias, not the "every member empty"
+  comparison `''` is alone ([#161](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/161)); and a
+  number that is rejected alone, such as `0.0000001`, is written unchecked in a list
   ([#162](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/162)).
 - Timestamp modifiers (`|minute`, `|hour`, `|day`, `|week`, `|month` and `|year`) raise
   `SigmaFeatureNotSupportedByBackendError` in UDM search and YARA-L, also in lists, under `not` and in comparisons

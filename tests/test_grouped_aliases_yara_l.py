@@ -333,7 +333,7 @@ def test_a_list_with_an_empty_value_is_written_value_by_value(sel: str, parts: l
 )
 def test_a_list_with_an_only_wildcard_value_stays_one_list_per_member(sel: str, patterns: list[str]):
     # A value made only of '*' is "^" in the list: it matches every value, which is what the value alone does.
-    # Only the empty string has a reason to be written by itself on an alias.
+    # Only the empty string and a value with an unreplaced placeholder are written by themselves on an alias.
     assert _yara_l(sel) == _rule_text(_any("{m} = /" + "|".join(patterns) + "/ nocase"))
     assert _yara_l(sel, "not sel") == _rule_text(_negated_lists(patterns))
 
@@ -424,7 +424,7 @@ def test_an_empty_text_part_beside_a_wildcard_is_not_text():
     assert backend.convert_value_for_in_expression(value, state) == "^a"
     # The empty string itself is the pattern "^$", which matches only an empty value.
     assert backend.convert_value_for_in_expression(SigmaString(""), state) == "^$"
-    # The empty string alone is the one value written by itself.
+    # The empty string has no wildcard beside it, so it is written by itself.
     assert SecOpsBackend._alias_list_value_written_alone(SigmaString("")) is True
 
 

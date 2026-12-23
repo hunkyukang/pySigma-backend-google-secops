@@ -1840,13 +1840,13 @@ class SecOpsBackend(TextQueryBackend):
         _regex_literal.
 
         Each value is written as its own anchored alternative, by _regex_body and _anchored, the
-        helpers that write a single value with wildcards, so it matches exactly what it would match
-        alone (#18, #28): every regex special character and "/" is escaped, "^" is added unless the
-        value starts with a "*" wildcard and "$" unless it ends with one ('cmd' is ^cmd$,
-        |endswith: 'cmd' is cmd$, |contains: 'cmd' is cmd). "|" binds less tightly than anything
-        else in RE2, so each anchor belongs to its own alternative. An empty string is "^$", which
-        matches only an empty value, and a value made only of "*" wildcards is "^", which matches
-        anything; neither is ever an empty pattern. A number is written as the text str() gives it.
+        helpers that write a single value with wildcards (#18, #28): every regex special character
+        and "/" is escaped, "^" is added unless the value starts with a "*" wildcard and "$" unless
+        it ends with one ('cmd' is ^cmd$, |endswith: 'cmd' is cmd$, |contains: 'cmd' is cmd). "|"
+        binds less tightly than anything else in RE2, so each anchor belongs to its own alternative.
+        An empty string is "^$", which matches only an empty value, and a value made only of "*"
+        wildcards is "^", which matches anything; neither is ever an empty pattern. A number is
+        written as the text str() gives it, escaped and anchored the same way.
         """
         # pySigma 2.2.0's decide_convert_condition_as_in_expression only builds value lists
         # whose values are all strings or numbers, which is why the callers can cast.

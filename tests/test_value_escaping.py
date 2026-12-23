@@ -813,7 +813,7 @@ def test_lone_surrogate_in_value_is_rejected(modifier, surrogate, output_format)
         pytest.param(["a", "\ud800"], "sel", "a|\ud800", "D800", id="list"),
         # Each value of a negated list is its own regular expression, so the error names that value.
         pytest.param(["a", "\ud800"], "not sel", "\ud800", "D800", id="negated-list"),
-        # Two YAML escapes for the halves of one emoji are read as two surrogates, not as the emoji.
+        # The two halves of an emoji's UTF-16 pair are two surrogates in Python text, not the emoji.
         pytest.param(["\ud83d\ude00"], "sel", "\ud83d\ude00", "D83D", id="surrogate-pair"),
     ],
 )
@@ -832,3 +832,25 @@ def test_a_character_outside_the_basic_plane_is_written(output_format):
     assert _convert({"sel": {"CommandLine": "\U0001f600"}}, "sel", output_format) == [
         _expected(output_format, 'target.process.command_line = "\U0001f600" nocase')
     ]
+
+
+@FORMATS
+def test_a_surrogate_escape_in_yaml_is_rejected(output_format):
+    """#90's reproduction: SigmaCollection.from_yaml reads the escape as a lone surrogate."""
+    rule = (
+        "title: Test\nlogsource: {category: process_creation, product: windows}\n"
+        'detection:\n  sel:\n    CommandLine: "\\uD800"\n  condition: sel\n'
+    )
+    with pytest.raises(SigmaFeatureNotSupportedByBackendError) as excinfo:
+        SecOpsBackend(secops_udm_pipeline()).convert(SigmaCollection.from_yaml(rule), output_format)
+    assert str(excinfo.value) == ("Value '\\ud800' contains a lone surrogate U+D800, which can't be encoded as UTF-8")
+
+
+@FORMATS
+def test_cidr_with_a_surrogate_in_the_scope_id_is_rejected(output_format):
+    """#90: a scope ID is the only part of a CIDR value that can hold one, and the check runs on the rule's text."""
+    with pytest.raises(SigmaFeatureNotSupportedByBackendError) as excinfo:
+        _convert_network({"sel": {"DestinationIp|cidr": "fe80::%\ud800/64"}}, "sel", output_format)
+    assert str(excinfo.value) == (
+        "Value 'fe80::%\\ud800/64' contains a lone surrogate U+D800, which can't be encoded as UTF-8"
+    )

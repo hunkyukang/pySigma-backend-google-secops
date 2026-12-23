@@ -21,8 +21,9 @@ def _check_value_text(text: str, source: SigmaRuleLocation | None, label: str = 
 
     A surrogate (U+D800 to U+DFFF) is half of a pair that UTF-16 uses for one character. It isn't a
     character by itself and can't be encoded as UTF-8, so writing the query to a file would fail
-    (#90). A YAML rule can hold one as an escape such as "\\uD800". A pair of such escapes is rejected
-    too, because PyYAML reads it as two surrogates, not as one character.
+    (#90). A rule read with SigmaCollection.from_yaml can hold one, written as an escape such as
+    "\\uD800". Both halves of a pair written as two such escapes stay two surrogates in Python text,
+    so they are rejected too.
 
     The query must stay on the one line the backend writes: the YARA-L template puts it in
     parentheses on one line and raises if it has a line break, and a "//" comment runs to the end
@@ -50,7 +51,7 @@ def quoted_string(text: str, source: SigmaRuleLocation | None = None, label: str
     derived from a rule between double quotes, each with its own guard:
     - the backend's CIDR template, net.ip_in_range_cidr(field, "..."), in
       convert_condition_field_eq_val_cidr, which writes str() of the parsed network and rejects
-      a line break and an IPv6 scope ID, the only part of a network that can hold arbitrary text;
+      a line break, a lone surrogate and an IPv6 scope ID, the only part of a network that can hold arbitrary text;
     - PrependMetadataPostprocessingTransformation (postprocessing.py), which writes event type
       names only after checking each against [A-Z0-9_]+.
 

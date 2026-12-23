@@ -109,8 +109,8 @@ FIELD_NAME_PATTERN = re.compile(r"(?:\$[A-Za-z_][A-Za-z0-9_]*\.)?[A-Za-z_][A-Za-
 # condition on a grouped alias is an _AnyMember of those, one per member field from the schema, whose text() adds
 # only AND, OR and parentheses (#145).
 # Every pattern reaches the query through _regex_literal, the only code that adds the /
-# delimiters, and quoted strings and patterns are checked for line breaks (LINE_BREAK_CHARS in
-# quoting.py).
+# delimiters, and quoted strings and patterns are checked for line breaks and lone surrogates
+# (_check_value_text in quoting.py).
 #
 # What Google documents, for both UDM search and YARA-L 2.0:
 # - Quoted strings escape a backslash and a double quote with a backslash

@@ -6,7 +6,8 @@ SecOps has no number to compare a string field with, so EventID: 4663 on metadat
 field whose members are all strings (process_id). A comparison (|lt, |lte, |gt, |gte) has no meaning on text and is
 rejected, and so are a float that Python writes in exponent form and a whole number above 2**53 that pySigma read as
 an inexact float, whose digits aren't what the author wrote. A list of
-numbers keeps the regular expression it had (#28, #18), and so do null, exists, strings, wildcards, |re and |cidr.
+numbers is a regular expression with each number anchored, so it matches only those numbers (#28, #18); null, exists,
+strings, wildcards, |re and |cidr keep their writers.
 Fields the schema doesn't have, and fields of other types (#94), keep the writers they had.
 
 Every expected query below is compared whole, in both output formats and under four conditions.
@@ -120,18 +121,21 @@ WRITTEN: dict[str, tuple[str, tuple[str, str]]] = {
             f'({EVENT_TYPE} != "1" nocase) OR ({EVENT_TYPE} != "2" nocase)',
         ),
     ),
-    # A list of numbers is not changed by #84: it is a regular expression, and written negated as one != per value
-    # (#28, #18).
+    # A list of numbers is a regular expression with each number anchored, so it matches only that number, as a
+    # single number does (#28, #18), and written negated as one != per value.
     "number list": (
         "EventID: [4624, 4625]",
-        (f"{EVENT_TYPE} = /4624|4625/ nocase", f"({EVENT_TYPE} != /4624/ nocase AND {EVENT_TYPE} != /4625/ nocase)"),
+        (
+            f"{EVENT_TYPE} = /^4624$|^4625$/ nocase",
+            f"({EVENT_TYPE} != /^4624$/ nocase AND {EVENT_TYPE} != /^4625$/ nocase)",
+        ),
     ),
     # The checks on a single number don't reach a list: pySigma's inexact float keeps its wrong digits there.
     "number list above 2**53": (
         "EventID: [9007199254740993, 1]",
         (
-            f"{EVENT_TYPE} = /9007199254740992.0|1/ nocase",
-            f"({EVENT_TYPE} != /9007199254740992.0/ nocase AND {EVENT_TYPE} != /1/ nocase)",
+            f"{EVENT_TYPE} = /^9007199254740992\\.0$|^1$/ nocase",
+            f"({EVENT_TYPE} != /^9007199254740992\\.0$/ nocase AND {EVENT_TYPE} != /^1$/ nocase)",
         ),
     ),
     # Everything that isn't a number is written as before.

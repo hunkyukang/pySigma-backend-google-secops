@@ -121,7 +121,7 @@ def test_a_list_gives_each_member_its_own_values_and_the_unrouted_ones():
 
 def test_a_list_of_one_algorithm_leaves_the_other_members_out():
     sel = "Hashes: ['MD5=aa', 'md5=bb']"
-    assert _yara_l(sel) == _rule_text(_any("md5", "= /aa|bb/ nocase"))
+    assert _yara_l(sel) == _rule_text(_any("md5", "= /^aa$|^bb$/ nocase"))
 
 
 QUOTED_AA = '"aa" nocase'
@@ -199,34 +199,42 @@ def test_a_list_with_an_empty_string_is_written_value_by_value(condition: str):
     assert list(disagreements(tree, _events_line(rule_text), events, {"hash": members})) == []
 
 
-ANY_VALUE = (_any(None, "= /^/ nocase"), _none(None, "!= /^/ nocase"))
-QUOTED_ABC = '"abc" nocase'
 IMPORT_BB = (f"{IMPORT_HASH} = /bb/ nocase", f"{IMPORT_HASH} != /bb/ nocase")
+
+
+def _lists(patterns: dict[str, list[str]]) -> tuple[str, str]:
+    """The positive and negated text of one list per member, from the patterns each algorithm's members hold."""
+
+    def values(member: str) -> list[str]:
+        return patterns[member.rsplit(".", 1)[-1]]
+
+    positive = " OR ".join(f"$event1.{m} = /{'|'.join(values(m))}/ nocase" for m in HASH_MEMBERS)
+    negated = " AND ".join(
+        "(" + " AND ".join(f"$event1.{m} != /{v}/ nocase" for v in values(m)) + ")" for m in HASH_MEMBERS
+    )
+    return positive, negated
+
+
+_STAR_ABC = _lists({"md5": ["^", "^abc$"], "sha1": ["^"], "sha256": ["^"]})
+_CONTAINS_ABC = _lists({"md5": ["^", "abc"], "sha1": ["^"], "sha256": ["^"]})
+_AA_STAR = _lists({"md5": ["aa", "^"], "sha1": ["^"], "sha256": ["^"]})
 
 
 @pytest.mark.parametrize(
     ("sel", "positive", "negated"),
     [
-        (
-            "hash: ['*', 'MD5=abc']",
-            f"({ANY_VALUE[0]} OR {_any('md5', '= ' + QUOTED_ABC)})",
-            f"{ANY_VALUE[1]} AND {_none('md5', '!= ' + QUOTED_ABC)}",
-        ),
-        (
-            "hash|contains: ['', 'MD5=abc']",
-            f"({ANY_VALUE[0]} OR {_any('md5', '= /abc/ nocase')})",
-            f"{ANY_VALUE[1]} AND {_none('md5', '!= /abc/ nocase')}",
-        ),
+        ("hash: ['*', 'MD5=abc']", f"({_STAR_ABC[0]})", _STAR_ABC[1]),
+        ("hash|contains: ['', 'MD5=abc']", f"({_CONTAINS_ABC[0]})", _CONTAINS_ABC[1]),
         (
             "Hashes|contains: ['MD5=aa', 'IMPHASH=bb', '']",
-            f"(({_any('md5', '= /aa/ nocase')} OR {ANY_VALUE[0]}) OR {IMPORT_BB[0]})",
-            f"{_none('md5', '!= /aa/ nocase')} AND {ANY_VALUE[1]} AND {IMPORT_BB[1]}",
+            f"(({_AA_STAR[0]}) OR {IMPORT_BB[0]})",
+            f"{_AA_STAR[1]} AND {IMPORT_BB[1]}",
         ),
     ],
 )
-def test_a_value_that_can_match_an_empty_string_keeps_the_list_off_the_members(sel: str, positive: str, negated: str):
-    # '*' and |contains: '' match any value. In one list per member, routing would leave the members of the other
-    # algorithms with only that value, an empty regular expression; written value by value, it goes to all 13.
+def test_a_value_made_only_of_wildcards_gives_every_member_a_pattern(sel: str, positive: str, negated: str):
+    # '*' and |contains: '' are "^" in a list. Routing sends 'MD5=abc' to the MD5 members only, so the other members
+    # hold just "^": never an empty regular expression. The lists match the same events as the rule.
     members = (*HASH_MEMBERS, IMPORT_HASH.removeprefix("$event1."))
     empty: Event = dict.fromkeys(members, "")
     events: list[Event] = [

@@ -101,7 +101,10 @@ def test_secops_and_or_expression(secops_backend: SecOpsBackend):
                 condition: sel
         """
         )
-    ) == ["target.process.command_line = /valueA1|valueA2/ nocase AND target.process.pid = /valueB1|valueB2/ nocase"]
+    ) == [
+        "target.process.command_line = /^valueA1$|^valueA2$/ nocase"
+        " AND target.process.pid = /^valueB1$|^valueB2$/ nocase"
+    ]
 
 
 def test_secops_or_and_expression(secops_backend: SecOpsBackend):
@@ -146,7 +149,7 @@ def test_secops_in_expression(secops_backend: SecOpsBackend):
                 condition: sel
         """
         )
-    ) == ["target.process.command_line = /valueA|valueB|valueC/ nocase"]
+    ) == ["target.process.command_line = /^valueA$|^valueB$|^valueC$/ nocase"]
 
 
 def test_secops_regex_query(secops_backend: SecOpsBackend):
@@ -258,7 +261,8 @@ def test_secops_grouping(secops_backend: SecOpsBackend):
     """
             )
         )[0]
-        == "target.process.file.full_path = /\\\\powershell\\.exe|\\\\pwsh\\.exe/ nocase AND target.process.command_line = /pastebin\\.com|anothersite\\.com/ nocase"
+        == "target.process.file.full_path = /\\\\powershell\\.exe$|\\\\pwsh\\.exe$/ nocase"
+        " AND target.process.command_line = /pastebin\\.com|anothersite\\.com/ nocase"
     )
 
 
@@ -477,8 +481,8 @@ level: low
         " AND target.process.command_line = / -E / nocase"
         " AND (target.process.command_line != /hklm/ nocase"
         " AND target.process.command_line != /hkey_local_machine/ nocase)"
-        " AND (target.process.command_line != /\\\\system/ nocase AND target.process.command_line != /\\\\sam/ nocase"
-        " AND target.process.command_line != /\\\\security/ nocase)"
+        " AND (target.process.command_line != /\\\\system$/ nocase AND target.process.command_line != /\\\\sam$/ nocase"
+        " AND target.process.command_line != /\\\\security$/ nocase)"
     )
 
 

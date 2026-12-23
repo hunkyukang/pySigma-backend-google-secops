@@ -180,14 +180,12 @@ npx -y markdownlint-cli@0.45.0 --disable MD013 -- *.md docs
     AND. On an alias in YARA-L, `decide_convert_condition_as_in_expression` (the one place that decides) keeps a
     list off the list writers, so each value is written by itself through `_field_written`, in two cases: a member
     has a kind in `_TYPED_WRITERS`, or `_alias_list_value_written_alone` picks a value. It decides from the value's
-    parts and never runs a pattern, and picks four kinds of value: a wildcard value with no text and no `?` (`'*'`,
-    `|contains: ''`), whose part of the list's regular expression matches the empty string; the empty value (M2); a
-    value without wildcards that contains a character in `_LIST_UNESCAPED_SPECIAL_CHARS` (`.+^$[](){}|`), which
-    `convert_value_for_in_expression` leaves unescaped (#28); and a value with a placeholder no pipeline replaced,
-    which gets pySigma's placeholder error either way. An empty-matching value would make the alternation match
-    every value and, after hash routing, could leave a member an empty pattern; by itself each value keeps its own
-    form. If any value in an alias list must be written by itself, the whole list is written value by value; otherwise
-    each member gets one list.
+    parts and never runs a pattern, and picks two kinds of value: the empty value, which on an alias means no member
+    is set (M2), not that one member is empty; and a value with a placeholder no pipeline replaced, which gets
+    pySigma's placeholder error either way. By itself each value keeps its own form. Every other value, including one
+    made only of `*` (`^`, which gives the same matches as the value alone because OR distributes over the members),
+    is anchored and escaped in the list as it is alone (#18, #28). If any value in an alias list must be written by
+    itself, the whole list is written value by value; otherwise each member gets one list.
     Elsewhere it also keeps a list off them for a timestamp part and for a field with a typed writer. None of these
     texts has an OR outside parentheses. A negated every-form inside an OR gets a second pair of parentheses from
     `_or_written`, as a negated `_AllOf` does.
@@ -417,9 +415,9 @@ npx -y markdownlint-cli@0.45.0 --disable MD013 -- *.md docs
   `NOT` wherever it can (see the class docstring). `tests/test_negation.py` pins the output for each value shape
   under each kind of negated condition, and checks each query against the rule on sample events
   (`tests/query_oracle.py`). Known limits:
-  - Negated value lists keep their own text, with the list bugs that come with it (for example
-    [#18](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/18) and
-    [#29](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/29)), and a positive expansion is still
+  - A negated value list on a string field is one `!=` regular expression per value, with the `|cased` list bug
+    ([#29](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/29)); on an enum, numeric or bool
+    field each value goes to that field's writer. A positive expansion is still
     written as an OR without parentheses
     ([#16](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/16)).
   - On a field that can hold several values, Google's YARA-L
@@ -435,13 +433,15 @@ npx -y markdownlint-cli@0.45.0 --disable MD013 -- *.md docs
     `AND` or `OR`; in UDM search `NOT` binds tighter than `AND` and `OR` (it applies only to the next comparison
     unless that group is in parentheses), as the YARA-L expressions page says for `not`; and `!=` with an unquoted
     number (`target.port != 80`) works in both formats. The backend still puts the negated call in parentheses.
-- **Lists of numbers on string fields become unanchored regular expressions:** on a field whose type in the UDM
-  schema is a string, such as `metadata.product_event_type` (Sigma's `EventID`), `EventID: [4624, 4625]` becomes
-  `/4624|4625/ nocase`, which also matches 14624
+- **A value list on a string field is one regular expression whose values are each anchored and escaped as they
+  are alone:** `convert_value_for_in_expression` writes each value through `_regex_body` and `_anchored`, so
+  `EventID: [4624, 4625]` on `metadata.product_event_type` becomes `/^4624$|^4625$/ nocase`, which doesn't match
+  14624, and an endswith list keeps its `$`
   ([#28](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/28),
-  [#18](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/18)). On a numeric field a list is
-  written as one `=` comparison per value instead (see "Numeric fields" under Architecture), which fixed
-  [AttackIQ#10](https://github.com/AttackIQ/pySigma-backend-secops/issues/10).
+  [#18](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/18)). An empty string is `^$` and a value
+  of only `*` is `^`. `tests/test_value_lists.py` checks each list shape against the OR of its values on sample
+  events. On a numeric field a list is written as one `=` comparison per value instead (see "Numeric fields" under
+  Architecture), which fixed [AttackIQ#10](https://github.com/AttackIQ/pySigma-backend-secops/issues/10).
 - **YARA-L's section keyword is `condition:`** (singular), per Google's YARA-L 2.0 syntax documentation.
 
 ## Sources of truth
@@ -857,8 +857,8 @@ These rules come from bugs that reviews found in this package.
     `quoted_string` (`sigma/pipelines/secops/quoting.py`);
   - a string value with wildcards: `_regex_body`, which escapes regex special characters and `/`, and `_anchored`,
     which adds `^` and `$` where the value has no leading or trailing `*`;
-  - one value of a value list: `SecOpsBackend.convert_value_for_in_expression` (wildcard values through
-    `_regex_body`, others with `\` before `\`, `"`, `*`, `?` and `/`);
+  - one value of a value list: `SecOpsBackend.convert_value_for_in_expression`, through `_regex_body` and `_anchored`
+    as for a single value with wildcards (an empty string is `^$`);
   - a `|re` pattern: `SecOpsBackend.convert_value_re`, which keeps each existing backslash pair as written and puts a
     backslash before a `"` or `/` that isn't already escaped; it rejects `\Q...\E`;
   - a value on an enum field: `SecOpsBackend._enum_condition`, which writes only names from the field's list in
@@ -870,8 +870,9 @@ These rules come from bugs that reviews found in this package.
   - a number on a string field (including a grouped one): `SecOpsBackend._number_on_string_field`, which writes the
     number's text through `_string_literal` and rejects a float in exponent form and an inexact whole number;
   - a number on any other field with no typed writer (a timestamp, bytes and so on, #94, or a field the schema
-    doesn't have), and a number in a value list on such a field or a string field: `str()` of the number. A list on
-    an enum, numeric or bool field goes value by value to that field's typed writer;
+    doesn't have): `str()` of the number; a number in a value list on such a field or a string field: `str()` of
+    the number, escaped and anchored as regex text. A list on an enum, numeric or bool field goes value by value to
+    that field's typed writer;
   - a `|cidr` value: `SecOpsBackend.convert_condition_field_eq_val_cidr`, which writes the network in Python's
     notation and rejects an IPv6 scope ID;
   - a condition on a grouped alias in YARA-L: `SecOpsBackend._member_condition` and `_list_written`, which write the

@@ -223,7 +223,7 @@ def _regex_literal(pattern: str, source: SigmaRuleLocation | None = None) -> str
     An empty pattern would be written as "//" and a pattern starting with "*" as "/*", which
     both start a comment in UDM search and YARA-L, so both are rejected. A pattern whose last
     run of backslashes has an odd length is rejected too, because its last backslash would
-    escape the closing "/".
+    escape the closing "/". _check_value_text rejects a line break and a lone surrogate.
 
     This is defence in depth: this function is the only one that writes the delimiters, so it
     doesn't rely on its callers for the closing delimiter. The escaping in the helpers above and
@@ -1768,7 +1768,7 @@ class SecOpsBackend(TextQueryBackend):
         """
         cidr = cast(SigmaCIDRExpression, cond.value)
         source = getattr(cond, "source", None)
-        # The rule's text, which can carry a line break only inside a scope ID.
+        # The rule's text, which can carry a line break or a lone surrogate only inside a scope ID.
         _check_value_text(cidr.cidr, source)
         if isinstance(cidr.network, IPv6Network) and cidr.network.network_address.scope_id is not None:
             raise SigmaFeatureNotSupportedByBackendError(

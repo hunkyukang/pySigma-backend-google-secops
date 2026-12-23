@@ -328,10 +328,10 @@ def test_a_list_value_with_a_regex_character_is_written_value_by_value(character
 
 
 def test_list_values_that_match_only_their_own_text_stay_one_list():
-    # Literal "*", "?", "\", "/" and '"' are escaped in the list's pattern; a number, a hex digest and a lone
-    # surrogate have no regular expression character. Each matches only its own text, so the list stays one list.
-    sel = "namespace: ['a\\*b', 'c\\?d', 'e\\f', 'g/h', 'i\"j', 5, d41d8cd98f00b204e9800998ecf8427e, \"\\ud800\", abc]"
-    pattern = 'a\\*b|c\\?d|e\\\\f|g\\/h|i\\"j|5|d41d8cd98f00b204e9800998ecf8427e|\ud800|abc'
+    # Literal "*", "?", "\", "/" and '"' are escaped in the list's pattern; a number and a hex digest have no
+    # regular expression character. Each matches only its own text, so the list stays one list.
+    sel = "namespace: ['a\\*b', 'c\\?d', 'e\\f', 'g/h', 'i\"j', 5, d41d8cd98f00b204e9800998ecf8427e, abc]"
+    pattern = 'a\\*b|c\\?d|e\\\\f|g\\/h|i\\"j|5|d41d8cd98f00b204e9800998ecf8427e|abc'
     assert _yara_l(sel) == _rule_text(_any("{m} = /" + pattern + "/ nocase"))
     assert _yara_l(sel, "not sel") == _rule_text(
         " AND ".join(_each("(" + " AND ".join("{m} != /" + part + "/ nocase" for part in pattern.split("|")) + ")"))

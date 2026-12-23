@@ -17,7 +17,12 @@ LINE_BREAK_CHARS = frozenset("\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029")
 
 
 def _check_value_text(text: str, source: SigmaRuleLocation | None, label: str = "Value") -> None:
-    """Reject lone surrogates and line breaks in query text.
+    """Reject lone surrogates and line breaks in text that goes into a query or a YARA-L rule.
+
+    A surrogate (U+D800 to U+DFFF) is half of a pair that UTF-16 uses for one character. It isn't a
+    character by itself and can't be encoded as UTF-8, so writing the query to a file would fail
+    (#90). A YAML rule can hold one as an escape such as "\\uD800". A pair of such escapes is rejected
+    too, because PyYAML reads it as two surrogates, not as one character.
 
     The query must stay on the one line the backend writes: the YARA-L template puts it in
     parentheses on one line and raises if it has a line break, and a "//" comment runs to the end
@@ -54,7 +59,8 @@ def quoted_string(text: str, source: SigmaRuleLocation | None = None, label: str
     (https://docs.cloud.google.com/chronicle/docs/investigation/search-syntax-reference and
     https://docs.cloud.google.com/chronicle/docs/yara-l/expressions). Nothing else is changed.
     Text containing a character from LINE_BREAK_CHARS is rejected, because Google doesn't
-    document a line break inside a quoted string. The check runs on the escaped text, so the
+    document a line break inside a quoted string, and so is a lone surrogate, which can't be
+    encoded as UTF-8 (see _check_value_text). The check runs on the escaped text, so the
     error message shows the value as it would have been written; label starts the message.
     """
     escaped = text.replace("\\", "\\\\").replace('"', '\\"')

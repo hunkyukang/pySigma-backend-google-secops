@@ -1,4 +1,4 @@
-"""Regression tests for value escaping and rejected values: #17, #24, #25, #27, #35, #36 and #38.
+"""Regression tests for value escaping and rejected values: #17, #24, #25, #27, #35, #36, #38 and #90.
 
 The tests compare whole outputs or whole error messages, in both output formats, and a
 property test checks that hostile values add no query structure.
@@ -802,3 +802,32 @@ def test_lone_surrogate_in_value_is_rejected(modifier, surrogate, output_format)
     assert str(excinfo.value) == (
         f"Value {surrogate!r} contains a lone surrogate U+{ord(surrogate):04X}, which can't be encoded as UTF-8"
     )
+
+
+@FORMATS
+@pytest.mark.parametrize(
+    "values, condition, written, code_point",
+    [
+        # A positive list is one regular expression, so the error names the joined pattern.
+        pytest.param(["a", "\ud800"], "sel", "a|\ud800", "D800", id="list"),
+        # Each value of a negated list is its own regular expression, so the error names that value.
+        pytest.param(["a", "\ud800"], "not sel", "\ud800", "D800", id="negated-list"),
+        # Two YAML escapes for the halves of one emoji are read as two surrogates, not as the emoji.
+        pytest.param(["\ud83d\ude00"], "sel", "\ud83d\ude00", "D83D", id="surrogate-pair"),
+    ],
+)
+def test_surrogates_in_lists_and_pairs_are_rejected(values, condition, written, code_point, output_format):
+    """#90: the check covers value lists, positive and negated, and a pair of surrogates."""
+    with pytest.raises(SigmaFeatureNotSupportedByBackendError) as excinfo:
+        _convert({"sel": {"CommandLine|contains": values}}, condition, output_format)
+    assert str(excinfo.value) == (
+        f"Value {written!r} contains a lone surrogate U+{code_point}, which can't be encoded as UTF-8"
+    )
+
+
+@FORMATS
+def test_a_character_outside_the_basic_plane_is_written(output_format):
+    """An emoji is one character in Python, not two surrogates, so the #90 check leaves it alone."""
+    assert _convert({"sel": {"CommandLine": "\U0001f600"}}, "sel", output_format) == [
+        _expected(output_format, 'target.process.command_line = "\U0001f600" nocase')
+    ]

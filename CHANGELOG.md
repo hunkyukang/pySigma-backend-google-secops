@@ -103,6 +103,11 @@ by AttackIQ as `pysigma-backend-secops`.
 
 ### Fixed
 
+- A string value on a string field that has a lone surrogate (half of a UTF-16 pair, such as the YAML escape
+  `"\uD800"`) raises `SigmaFeatureNotSupportedByBackendError` naming the value and the code point, because no UTF-8
+  query can contain it ([#90](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/90)). So does one in
+  a value list or in the text of a YARA-L rule's `meta:` section. In a `|re` or `|base64offset` value, pySigma raises
+  its own `UnicodeEncodeError` while it reads the rule.
 - Timestamp modifiers (`|minute`, `|hour`, `|day`, `|week`, `|month` and `|year`) raise
   `SigmaFeatureNotSupportedByBackendError` in UDM search and YARA-L, also in lists, under `not` and in comparisons
   such as `|hour|gt` ([#64](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/64)). 1.0.0 dropped

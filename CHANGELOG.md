@@ -112,7 +112,13 @@ by AttackIQ as `pysigma-backend-secops`.
   `/\\a\.exe$|\\b\.exe$/ nocase`, which doesn't match `C:\a.exe.bak`; `Image: ['a.exe', 'b.exe']` is
   `/^a\.exe$|^b\.exe$/ nocase`, in which `.` is only a dot; and `EventID: [4624, 4625]` is `/^4624$|^4625$/ nocase`,
   which doesn't match `14624`. An empty string in a list is `^$` and a value of only `*` wildcards is `^`. A negated
-  list is one `!=` per value, each written the same way.
+  list is one `!=` per value, each written the same way. Three cases still differ from the value alone: a `|cased`
+  list is written with `nocase`
+  ([#29](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/29)); in the `default` format an empty
+  value in a list on a grouped field is `^$` on the alias, not the "every member empty" comparison `''` is alone
+  ([#161](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/161)); and a number that is rejected
+  alone, such as `0.0000001`, is written unchecked in a list
+  ([#162](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/162)).
 - Timestamp modifiers (`|minute`, `|hour`, `|day`, `|week`, `|month` and `|year`) raise
   `SigmaFeatureNotSupportedByBackendError` in UDM search and YARA-L, also in lists, under `not` and in comparisons
   such as `|hour|gt` ([#64](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/64)). 1.0.0 dropped
@@ -127,10 +133,9 @@ by AttackIQ as `pysigma-backend-secops`.
   ([#145](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/145)). A condition matches when any
   member matches, joined with OR; a negated one is an AND of the negated member conditions; `null`, `''` and
   `|exists: false` need every member empty, as UDM search treats the alias. A value list is written once per member.
-  On those members, a list with an empty value or with a placeholder no pipeline replaced (which gets
-  pySigma's placeholder error either way) is written value by value; any other list stays one list per member, each
-  value anchored and escaped as it is alone (#18, #28). The `default` format keeps the alias, which UDM search
-  accepts. See
+  On those members, a list with an empty value or with a placeholder no pipeline replaced (which gets pySigma's
+  placeholder error either way) is written value by value; any other list stays one list per member, each value
+  anchored and escaped as it is alone (#18, #28). The `default` format keeps the alias, which UDM search accepts. See
   [Grouped fields](https://github.com/seanthegeek/pySigma-backend-google-secops/blob/main/docs/grouped-fields.md).
 - `grouped.<alias>` (for example `grouped.hash` in a rule's detection or `fields`) is read as the grouped field
   `<alias>` in both formats, because SecOps accepts `grouped.hash` but finds no events with it

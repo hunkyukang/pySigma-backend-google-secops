@@ -425,8 +425,9 @@ class SecOpsBackend(TextQueryBackend):
       = "" and != "", on an enum field = and != of its first name, and on a numeric field = 0 and != 0), a
       condition on a bool field with the opposite literal (= true and = false), a comparison that also needs
       field != 0 (an _AllOf) by De Morgan's law as the opposite comparisons joined with OR, a negated |cidr value
-      as (NOT net.ip_in_range_cidr(...)), and a negated value list as one != regex per value, joined with AND. A
-      condition with no opposite form can't be written.
+      as (NOT net.ip_in_range_cidr(...)), and a negated value list on a string field as one != regex per value,
+      joined with AND (on an enum, numeric or bool field each value goes to that field's writer). A condition with
+      no opposite form can't be written.
     - A rule the backend can't express (a keyword, a field reference, a negated condition with no opposite form, a
       correlation rule, and so on) raises SigmaFeatureNotSupportedByBackendError, which the backend collects when
       collect_errors is on, so sigma-cli's -s option skips the rule. pySigma raises and collects that error for
@@ -1630,8 +1631,9 @@ class SecOpsBackend(TextQueryBackend):
           laws), applied again to each part.
         - NOT (NOT a) becomes a.
         - A negated field condition, including an expansion (such as |windash), is written by _field_written, and
-          a negated value list by convert_condition_as_in_not_expression, as one != comparison per value in
-          parentheses.
+          a negated value list that decide_convert_condition_as_in_expression sends to the list writers (a string
+          field, or one the schema doesn't have) by convert_condition_as_in_not_expression, as one != regex per
+          value in parentheses.
         - A condition that a pipeline removed (None, left by DropDetectionItemTransformation) is None, and so is
           an AND or OR whose parts were all removed. pySigma 2.2.0 leaves a removed condition out of the query
           whether or not it is negated (its convert_condition_not returns None for one), and the backend does
@@ -1665,12 +1667,12 @@ class SecOpsBackend(TextQueryBackend):
 
         On any field but a grouped alias in YARA-L, this is convert_condition_as_in_expression
         (field = /^a$|^b$/ nocase) or, negated, convert_condition_as_in_not_expression
-        ((field != /^a$/ nocase AND field != /^b$/ nocase)). On an
-        alias in YARA-L (_member_fields), each member gets a list of the values routed to it (on hash, a value with a
-        known algorithm goes only to that algorithm's members; any other value goes to every member): positive, the
-        members' lists joined with OR in parentheses, (m1 = /^a$|^b$/ nocase OR m2 = /^a$|^b$/ nocase); negated,
-        the members' negated lists joined with AND. So each value matches the way it does in the default format:
-        each is anchored and escaped as it is alone. None of these texts has an OR outside parentheses.
+        ((field != /^a$/ nocase AND field != /^b$/ nocase)). On an alias in YARA-L (_member_fields), each member gets
+        a list of the values routed to it (on hash, a value with a known algorithm goes only to that algorithm's
+        members; any other value goes to every member): positive, the members' lists joined with OR in parentheses,
+        (m1 = /^a$|^b$/ nocase OR m2 = /^a$|^b$/ nocase); negated, the members' negated lists joined with AND. In
+        each list every value is anchored and escaped as it is alone. None of these texts has an OR outside
+        parentheses.
         """
         first = cast(ConditionFieldEqualsValueExpression, cond.args[0])
         members = self._member_fields(first.field)

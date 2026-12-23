@@ -5,7 +5,7 @@ laws (NOT (a AND b) is (NOT a) OR (NOT b), and NOT (a OR b) is (NOT a) AND (NOT 
 The expected text was worked out from those rules, not copied from the backend's output. The default output and
 the whole YARA-L rule are compared as complete strings.
 
-Negated value lists keep their own text: one != per value, each value anchored and escaped as it is alone (#18, #28;
+A negated value list on a string field is one != per value, each value anchored and escaped as it is alone (#18, #28;
 tests/test_value_lists.py checks the list shapes). The cased-list bug (#29) is out of scope here, so that shape isn't
 listed.
 

@@ -416,8 +416,9 @@ npx -y markdownlint-cli@0.45.0 --disable MD013 -- *.md docs
   `NOT` wherever it can (see the class docstring). `tests/test_negation.py` pins the output for each value shape
   under each kind of negated condition, and checks each query against the rule on sample events
   (`tests/query_oracle.py`). Known limits:
-  - Negated value lists keep their own text, one `!=` per value, with the `|cased` list bug that comes with it
-    ([#29](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/29)), and a positive expansion is still
+  - A negated value list on a string field is one `!=` regular expression per value, with the `|cased` list bug
+    ([#29](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/29)); on an enum, numeric or bool
+    field each value goes to that field's writer. A positive expansion is still
     written as an OR without parentheses
     ([#16](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/16)).
   - On a field that can hold several values, Google's YARA-L

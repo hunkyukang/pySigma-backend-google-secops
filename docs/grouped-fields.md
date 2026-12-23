@@ -67,8 +67,10 @@ it:
   holds numbers, an enum or true/false, which can't take a regular expression; and a list with a value that the
   backend writes by itself, decided from the value as written, without running a regular expression:
   - an empty value (`''`). On a grouped field it means that no member is set, which `^$` on each member doesn't say.
-    `hostname: ['', 'b.c']` is `hostname = /^$|^b\.c$/ nocase` in the default format; YARA-L writes it value by
-    value;
+    YARA-L writes `hostname: ['', 'b.c']` value by value. The default format doesn't: it writes
+    `hostname = /^$|^b\.c$/ nocase`, where `^$` on the alias isn't the "no member set" comparison `hostname = ""`,
+    so there the list doesn't match what `''` matches alone
+    ([#161](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/161));
   - a value with a placeholder no pipeline replaced, which gets pySigma's placeholder error either way.
 
   A list with no such value stays one regular expression per member, which keeps the rule short.

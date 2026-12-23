@@ -121,8 +121,8 @@ CASES: list[Any] = [
     pytest.param("a and w", f"({A} AND {WINDASH})", id="a and windash"),
     # The OR is under a NOT, so it writes its own parentheses, and the text has no OR outside them.
     pytest.param("not (not (a or b))", f"({A_OR_B})", id="double negation of an OR"),
-    # A list's values without wildcards keep "." unescaped, as the list writer has always written them.
-    pytest.param("l", "IMG = /p.exe|q.exe/ nocase", id="value list"),
+    # Each value of a list is its own anchored, escaped alternative (#18, #28).
+    pytest.param("l", r"IMG = /^p\.exe$|^q\.exe$/ nocase", id="value list"),
     pytest.param("s", 'IMG = "x OR y" nocase', id="OR inside a quoted string"),
     pytest.param("r", r"IMG = /a OR \/b/", id="OR inside a regular expression"),
     pytest.param("pe", '(PROTO = "ICMP" OR PROTO = "ICMP6")', id="enum with several names"),

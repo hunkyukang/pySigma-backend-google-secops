@@ -55,26 +55,24 @@ it:
   the members. Negated, no member may match: an `AND` of the opposite conditions.
 - `null`, an empty string and `|exists: false` hold when every member is empty: an `AND` of the members. Negated, some
   member is set: an `OR`.
-- A value list that stays one list is written as one list per member, joined with `OR`, and matches as it does in
-  the default format, with the same limits (see
-  [#18](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/18) and
-  [#28](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/28)). Two kinds of list are written
-  value by value instead, so each value gets its own condition, written as it would be alone (an exact match for a
-  string without wildcards): a list on a grouped field with a member that holds numbers, an enum or true/false, which
-  can't take a regular expression; and a list with a value that the backend writes by itself, decided from the value
-  as written, without running a regular expression:
-  - an empty value, or a wildcard value made only of `*`, such as `''`, `'*'` or `|contains: ''`. In one regular
-    expression such a value would match every value, and on `hash` a member could be left with an empty pattern;
-  - a value without wildcards that contains one of the regular expression characters `.`, `+`, `^`, `$`, `[`, `]`,
-    `(`, `)`, `{`, `}` and `|`, which a list leaves unescaped
-    ([#28](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/28)), such as a domain name;
+- A value list that stays one list is written as one list per member, joined with `OR`. Each value of the list is
+  anchored and escaped as it would be alone
+  ([#18](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/18),
+  [#28](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/28)). For `hostname: ['a', 'b.c']`, both
+  formats write `/^a$|^b\.c$/ nocase`, on the alias in the default format and on each member in YARA-L. A value made
+  only of `*` (`'*'`, `'**'` or `|contains: ''`) is `^` in the list, which matches every value, the same events as that
+  value alone. Two kinds of list are written value by value instead, so each value gets its own condition, written as
+  it would be alone (an exact match for a string without wildcards): a list on a grouped field with a member that
+  holds numbers, an enum or true/false, which can't take a regular expression; and a list with a value that the
+  backend writes by itself, decided from the value as written, without running a regular expression:
+  - an empty value (`''`). On a grouped field it means that no member is set, which `^$` on each member doesn't say.
+    YARA-L writes `hostname: ['', 'b.c']` value by value. The default format doesn't: it writes
+    `hostname = /^$|^b\.c$/ nocase`, where `^$` on the alias isn't the "no member set" comparison `hostname = ""`,
+    so there the list doesn't match what `''` matches alone
+    ([#161](https://github.com/seanthegeek/pySigma-backend-google-secops/issues/161));
   - a value with a placeholder no pipeline replaced, which gets pySigma's placeholder error either way.
 
-  A list with no such value stays one regular expression per member, which keeps the rule short. So the two formats
-  differ for a list that is written value by value. For `hostname: ['a', 'b.c']`, the default format writes
-  `hostname = /a|b.c/ nocase`, a substring match in which `.` matches any character, while YARA-L writes
-  `hostname = "a" nocase` and `hostname = "b.c" nocase` for each member, each an exact match. A list with no such
-  value, such as `hostname: ['a', 'b']`, is written as `/a|b/ nocase` in both.
+  A list with no such value stays one regular expression per member, which keeps the rule short.
 - `|all` is an `AND` of the values, each an `OR` of the members.
 - A value the backend rejects on the grouped field is rejected in both formats, with the same error. The error for
   a comparison such as `|gt` names the grouped field; the errors for a field reference and a boolean, which come from

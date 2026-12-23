@@ -60,27 +60,27 @@ CASES = [
     # #24: "/" in a value list closed the regex, and the rest of the value became query syntax.
     pytest.param(
         {"sel": {"CommandLine": ["a/ OR principal.user.userid = /root", "c"]}},
-        r"target.process.command_line = /a\/ OR principal.user.userid = \/root|c/ nocase",
-        r"(target.process.command_line != /a\/ OR principal.user.userid = \/root/ nocase"
-        r" AND target.process.command_line != /c/ nocase)",
+        r"target.process.command_line = /^a\/ OR principal\.user\.userid = \/root$|^c$/ nocase",
+        r"(target.process.command_line != /^a\/ OR principal\.user\.userid = \/root$/ nocase"
+        r" AND target.process.command_line != /^c$/ nocase)",
         id="24-list-slash",
     ),
     pytest.param(
         {"sel": {"CommandLine": ["/etc/sudoers", "x"]}},
-        r"target.process.command_line = /\/etc\/sudoers|x/ nocase",
-        r"(target.process.command_line != /\/etc\/sudoers/ nocase AND target.process.command_line != /x/ nocase)",
+        r"target.process.command_line = /^\/etc\/sudoers$|^x$/ nocase",
+        r"(target.process.command_line != /^\/etc\/sudoers$/ nocase AND target.process.command_line != /^x$/ nocase)",
         id="24-list-leading-slash",
     ),
     pytest.param(
         {"sel": {"CommandLine": ["*/tmp/*", "*x"]}},
-        r"target.process.command_line = /\/tmp\/|x/ nocase",
-        r"(target.process.command_line != /\/tmp\// nocase AND target.process.command_line != /x/ nocase)",
+        r"target.process.command_line = /\/tmp\/|x$/ nocase",
+        r"(target.process.command_line != /\/tmp\// nocase AND target.process.command_line != /x$/ nocase)",
         id="24-list-wildcard-slash",
     ),
     pytest.param(
         {"sel": {"CommandLine": [5, "a/"]}},
-        r"target.process.command_line = /5|a\// nocase",
-        r"(target.process.command_line != /5/ nocase AND target.process.command_line != /a\// nocase)",
+        r"target.process.command_line = /^5$|^a\/$/ nocase",
+        r"(target.process.command_line != /^5$/ nocase AND target.process.command_line != /^a\/$/ nocase)",
         id="24-list-number-and-slash",
     ),
     # #17: a wildcard inside the value was written without / delimiters.
@@ -174,17 +174,18 @@ CASES = [
         id="36-one-wildcard",
     ),
     # #36: in a negated list each value gets its own regex, so an empty string or a value of
-    # only "*" wildcards was written as "//". The positive list joins them into one regex.
+    # only "*" wildcards was written as "//". An empty string is "^$" and a value of only "*"
+    # wildcards is "^", in the positive list too (#18, #28).
     pytest.param(
         {"sel": {"CommandLine": ["-", ""]}},
-        "target.process.command_line = /-|/ nocase",
-        "(target.process.command_line != /-/ nocase AND target.process.command_line != /^$/ nocase)",
+        "target.process.command_line = /^-$|^$/ nocase",
+        "(target.process.command_line != /^-$/ nocase AND target.process.command_line != /^$/ nocase)",
         id="36-empty-string-in-list",
     ),
     pytest.param(
         {"sel": {"CommandLine": ["*", "x"]}},
-        "target.process.command_line = /|x/ nocase",
-        "(target.process.command_line != /^/ nocase AND target.process.command_line != /x/ nocase)",
+        "target.process.command_line = /^|^x$/ nocase",
+        "(target.process.command_line != /^/ nocase AND target.process.command_line != /^x$/ nocase)",
         id="36-all-wildcard-in-list",
     ),
     # #27: |re values keep their backslashes. A / or " is escaped only when no backslash already escapes it.
@@ -361,9 +362,9 @@ def test_line_break_cases_cover_every_splitlines_boundary():
         pytest.param("|contains", "x{br}/", "sel", "x{br}\\\\/", id="contains"),
         pytest.param("|contains", "x{br}/", "not sel", "x{br}\\\\/", id="negated-contains"),
         pytest.param("|contains|cased", "x{br}/", "sel", "x{br}\\\\/", id="cased-contains"),
-        pytest.param("", ["x{br}y", "z"], "sel", "x{br}y|z", id="list"),
-        pytest.param("", ["x{br}y", "z"], "not sel", "x{br}y", id="negated-list"),
-        pytest.param("", ["*x{br}y", "z"], "sel", "x{br}y|z", id="wildcard-list"),
+        pytest.param("", ["x{br}y", "z"], "sel", "^x{br}y$|^z$", id="list"),
+        pytest.param("", ["x{br}y", "z"], "not sel", "^x{br}y$", id="negated-list"),
+        pytest.param("", ["*x{br}y", "z"], "sel", "x{br}y$|^z$", id="wildcard-list"),
         pytest.param("|re", "x{br}y", "sel", "x{br}y", id="re"),
         pytest.param("|re", "x{br}y", "not sel", "x{br}y", id="negated-re"),
     ],
@@ -763,7 +764,7 @@ def test_many_leading_and_trailing_wildcards(output_format):
         pytest.param('    CommandLine: "x\\ny"\n', "x\\ny", id="string"),
         pytest.param('    CommandLine: "x\\ny*"\n', "^x\\ny", id="wildcard"),
         pytest.param('    CommandLine|re: "x\\ny"\n', "x\\ny", id="re"),
-        pytest.param('    CommandLine:\n      - "x\\ny"\n      - z\n', "x\\ny|z", id="list"),
+        pytest.param('    CommandLine:\n      - "x\\ny"\n      - z\n', "^x\\ny$|^z$", id="list"),
     ],
 )
 def test_rejected_value_error_names_the_rule_file(tmp_path, detection, written, output_format):

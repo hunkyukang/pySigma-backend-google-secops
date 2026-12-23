@@ -58,7 +58,7 @@ def _convert(detection: str, condition: str = "sel", output_format: str = "defau
         ("Hashes|contains: 'MD5=ab\\*c'", "hash = /ab\\*c/ nocase"),
         ("Hashes|cased: 'MD5=AbCd'", 'hash = "AbCd"'),
         ("md5: '0123abcd'", 'hash = "0123abcd" nocase'),
-        ("Hashes: ['MD5=aa', 'SHA1=bb']", "hash = /aa|bb/ nocase"),
+        ("Hashes: ['MD5=aa', 'SHA1=bb']", "hash = /^aa$|^bb$/ nocase"),
         ("Hashes: ['MD5=aa', 'IMPHASH=bb']", f'(hash = "aa" nocase OR {IMPORT_HASH} = "bb" nocase)'),
         (
             "Hashes|contains: ['MD5=aa', 'SHA1=cc', 'IMPHASH=bb']",
@@ -215,12 +215,12 @@ H_VALUES = ProcessingPipeline(
 @pytest.mark.parametrize(
     ("output_format", "query"),
     [
-        ("default", f"{PREFIX}hash = /aa|bb/ nocase"),
+        ("default", f"{PREFIX}hash = /^aa$|^bb$/ nocase"),
         (
             "yara_l",
             'rule hash_values {\n  meta:\n    rule_name = "Hash values"\n    status = "test"\n\n  events:\n'
             '    $event1.metadata.event_type = "PROCESS_LAUNCH"\n    ('
-            + " OR ".join(f"$event1.{member} = /aa|bb/ nocase" for member in HASH_MEMBERS)
+            + " OR ".join(f"$event1.{member} = /^aa$|^bb$/ nocase" for member in HASH_MEMBERS)
             + ")\n\n  condition:\n    $event1\n}",
         ),
     ],
@@ -327,7 +327,7 @@ YARA_L_IMPORT_HASH = (
         ("imphash: 'IMPHASH|ABC'", f'{IMPORT_HASH} = "ABC" nocase'),
         ("imphash|contains: 'imphash=abc'", f"{IMPORT_HASH} = /abc/ nocase"),
         # The values stay together on the field: a value without a prefix is an import hash there too.
-        ("Imphash: ['IMPHASH=aa', 'bb']", f"{IMPORT_HASH} = /aa|bb/ nocase"),
+        ("Imphash: ['IMPHASH=aa', 'bb']", f"{IMPORT_HASH} = /^aa$|^bb$/ nocase"),
         ("Imphash: 'ABC'", f'{IMPORT_HASH} = "ABC" nocase'),
         # As on Hashes, any other text before the last "|" is removed without an error.
         ("imphash: 'FOO|abc'", f'{IMPORT_HASH} = "abc" nocase'),

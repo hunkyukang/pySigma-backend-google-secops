@@ -410,10 +410,11 @@ def test_a_rule_converted_twice_gives_the_same_output():
 # The shapes of the SigmaHQ rules that use EventType (#49), cut down to what matters here. The test has the whole
 # query of each, in both formats.
 
-# Patterns as the backend writes them: one backslash in a rule's value is two in a regular expression.
+# Patterns as the backend writes them: one backslash in a rule's value is two in a regular expression, and an
+# endswith value in a list ends in "$" (#18).
 P_VOLUMECACHES = r"\\VolumeCaches\\"
-P_BRANCHCACHE = r"\\BranchCache"
-P_LANGUAGE_PACK = r"\\Language Pack"
+P_BRANCHCACHE = r"\\BranchCache$"
+P_LANGUAGE_PACK = r"\\Language Pack$"
 P_SHELL_OPEN = r"\\shell\\open"
 P_SHELL_OPEN_COMMAND = r"\\shell\\open\\command"
 P_HKLM_MININT = r"HKLM\\MiniNt"
